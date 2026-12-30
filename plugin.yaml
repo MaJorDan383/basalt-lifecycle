@@ -5,5 +5,7 @@ license: "MIT"
 platforms: ["windows"]
 pip_dependencies: []
 requires_env: []
-provides_hooks: []
+provides_hooks:
+  - pre_api_request
+  - transform_api_error_classification
 provides_middleware: []

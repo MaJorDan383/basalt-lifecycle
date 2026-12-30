@@ -270,3 +270,87 @@ def settings(body: dict = None):
              if k in ("autostart", "unload_on_switch", "idle_minutes", "sync_models", "default_model")}
     s = client.save_settings(_PLUGIN_DIR, patch)
     return {"ok": True, "settings": s}
+
+
+# -- picker selection watch (state.db) -- minimal Basalt subset --
+import os as _os2
+
+_PICKER_WATCH_S = 2.0
+_picker_seen = {}
+_picker_seen_lock = __import__("threading").Lock()
+_picker_started = False
+_picker_start_lock = __import__("threading").Lock()
+
+
+def _hermes_home2():
+    return __import__("pathlib").Path(_os2.environ.get("HERMES_HOME", str(__import__("pathlib").Path.home() / ".hermes")))
+
+
+def _state_db_path2():
+    return _hermes_home2() / "state.db"
+
+
+def _read_session_models2():
+    db = _state_db_path2()
+    if not db.is_file():
+        return None
+    try:
+        import sqlite3
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1.0)
+        try:
+            rows = con.execute("SELECT id, model FROM sessions").fetchall()
+        finally:
+            con.close()
+    except Exception:
+        return None
+    return {str(r[0]): str(r[1] or "") for r in rows if r and r[0]}
+
+
+def _picker_tick2(seen, current):
+    if current is None:
+        return [], seen
+    if not seen:
+        return [], dict(current)
+    changed = [m for sid, m in current.items() if seen.get(sid) != m]
+    return [m for m in changed if m], dict(current)
+
+
+def _warm_now2(model):
+    try:
+        import threading as _t
+        _t.Thread(target=_do_load, args=(model,), name="basalt-picker-warm", daemon=True).start()
+    except Exception:
+        pass
+
+
+def _start_picker_watcher2():
+    global _picker_started
+    with _picker_start_lock:
+        if _picker_started:
+            return
+        _picker_started = True
+
+    def _loop():
+        global _picker_seen
+        while True:
+            try:
+                current = _read_session_models2()
+                with _picker_seen_lock:
+                    targets, nxt = _picker_tick2(_picker_seen, current)
+                    _picker_seen.clear()
+                    _picker_seen.update(nxt)
+                for m in targets:
+                    _warm_now2(m)
+                __import__("time").sleep(_PICKER_WATCH_S)
+            except Exception:
+                __import__("time").sleep(_PICKER_WATCH_S)
+
+    try:
+        import threading as _t
+        _t.Thread(target=_loop, name="basalt-picker-watch", daemon=True).start()
+    except Exception:
+        with _picker_start_lock:
+            _picker_started = False
+
+
+_start_picker_watcher2()
