@@ -272,18 +272,49 @@ def settings(body: dict = None):
     return {"ok": True, "settings": s}
 
 
-# -- picker selection watch (state.db) -- minimal Basalt subset --
+# ── picker selection watch (state.db) — proven Unsloth pattern ──────────────
+#
+# The Hermes picker writes a session's new model to state.db AT SELECTION TIME.
+# The agent-half pre_api_request hook only fires on the first prompt, so a
+# session-scoped picker pick is invisible until the user sends a message. A
+# read-only state.db poll closes that gap: the instant a session's model changes
+# to an id the Basalt provider serves, load it — no prompt required.
+#
+# Conservative by design:
+#   * only CHANGES are reacted to — the first poll is a silent baseline, so
+#     stale sessions never grab VRAM on dashboard boot;
+#   * only ids the Basalt provider actually serves (providers.basalt.models) are
+#     warmed, so a lookalike id on another provider never loads Basalt;
+#   * already-resident / busy are respected via health + _BUSY.
+
 import os as _os2
 
 _PICKER_WATCH_S = 2.0
 _picker_seen = {}
-_picker_seen_lock = __import__("threading").Lock()
+_picker_seen_lock = threading.Lock()
 _picker_started = False
-_picker_start_lock = __import__("threading").Lock()
+_picker_start_lock = threading.Lock()
+_BASALT_SERVED_CACHE: tuple = (0.0, set())
+_BASALT_SERVED_TTL = 15.0
 
 
 def _hermes_home2():
-    return __import__("pathlib").Path(_os2.environ.get("HERMES_HOME", str(__import__("pathlib").Path.home() / ".hermes")))
+    """This profile's Hermes home, resolved without trusting env first.
+
+    The dashboard process may not carry HERMES_HOME; anchor on the plugin's own
+    path (<home>/plugins/<id>) and the standard AppData location, like Unsloth.
+    """
+    env = str(_os2.environ.get("HERMES_HOME") or "").strip()
+    cands = []
+    if env:
+        cands.append(Path(env))
+    cands.append(_PLUGIN_DIR.parent.parent)
+    cands.append(Path.home() / "AppData" / "Local" / "hermes")
+    cands.append(Path.home() / ".hermes")
+    for cand in cands:
+        if (cand / "config.yaml").is_file():
+            return cand
+    return _PLUGIN_DIR.parent.parent
 
 
 def _state_db_path2():
@@ -306,19 +337,55 @@ def _read_session_models2():
     return {str(r[0]): str(r[1] or "") for r in rows if r and r[0]}
 
 
-def _picker_tick2(seen, current):
+def _basalt_served_ids():
+    """Model ids the Basalt provider currently serves (declared provider models)."""
+    global _BASALT_SERVED_CACHE
+    now = time.monotonic()
+    if _BASALT_SERVED_CACHE[1] and (now - _BASALT_SERVED_CACHE[0]) < _BASALT_SERVED_TTL:
+        return set(_BASALT_SERVED_CACHE[1])
+    ids = set()
+    try:
+        import yaml
+        cfg = yaml.safe_load((_hermes_home2() / "config.yaml").read_text(encoding="utf-8")) or {}
+        prov = ((cfg.get("providers") or {}).get("basalt")) or {}
+        models = prov.get("models")
+        if isinstance(models, dict):
+            ids.update(str(k).strip().lower() for k in models if str(k).strip())
+        elif isinstance(models, list):
+            ids.update(str(m).strip().lower() for m in models if str(m).strip())
+        elif isinstance(models, str):
+            ids.update(m.strip().lower() for m in models.split(",") if m.strip())
+        if prov.get("model"):
+            ids.add(str(prov["model"]).strip().lower())
+    except Exception:
+        pass
+    _BASALT_SERVED_CACHE = (now, ids)
+    return set(ids)
+
+
+def _picker_tick2(seen, current, served):
     if current is None:
         return [], seen
     if not seen:
-        return [], dict(current)
+        return [], dict(current)  # baseline
     changed = [m for sid, m in current.items() if seen.get(sid) != m]
-    return [m for m in changed if m], dict(current)
+    if not served:
+        return [], dict(current)
+    targets = [m for m in changed if m and str(m).strip().lower() in served]
+    return targets, dict(current)
 
 
 def _warm_now2(model):
     try:
-        import threading as _t
-        _t.Thread(target=_do_load, args=(model,), name="basalt-picker-warm", daemon=True).start()
+        if _BUSY.get("loading") or _WORKER_IN_FLIGHT:
+            return
+        c = client()
+        h = c.health(_BASE) or {}
+        if h.get("loaded") and str(h.get("model") or "").strip().lower() in (
+            str(model).strip().lower(), ""
+        ):
+            return
+        threading.Thread(target=_do_load, args=(model,), name="basalt-picker-warm", daemon=True).start()
     except Exception:
         pass
 
@@ -331,23 +398,22 @@ def _start_picker_watcher2():
         _picker_started = True
 
     def _loop():
-        global _picker_seen
         while True:
             try:
                 current = _read_session_models2()
+                served = _basalt_served_ids()
                 with _picker_seen_lock:
-                    targets, nxt = _picker_tick2(_picker_seen, current)
+                    targets, nxt = _picker_tick2(_picker_seen, current, served)
                     _picker_seen.clear()
                     _picker_seen.update(nxt)
                 for m in targets:
                     _warm_now2(m)
-                __import__("time").sleep(_PICKER_WATCH_S)
+                time.sleep(_PICKER_WATCH_S)
             except Exception:
-                __import__("time").sleep(_PICKER_WATCH_S)
+                time.sleep(_PICKER_WATCH_S)
 
     try:
-        import threading as _t
-        _t.Thread(target=_loop, name="basalt-picker-watch", daemon=True).start()
+        threading.Thread(target=_loop, name="basalt-picker-watch", daemon=True).start()
     except Exception:
         with _picker_start_lock:
             _picker_started = False
