@@ -121,7 +121,7 @@ def _busy_snapshot():
 _ENGINE_CONFIG_NAME = "basalt_config.json"
 _CONTEXT_OPTIONS = [65536, 131072, 262144, 524288, 1048576]
 _KV_ORDER = ["int8", "nvfp4", "fp8", "fp16"]
-_SLOT_OPTIONS = [1, 2, 4, 8]                      # config "max-running"; engine allows 1..64
+_SLOT_OPTIONS = [1, 2, 3, 4]                        # config "max-running"; engine allows 1..64
 _VISION_OPTIONS = ["dynamic", "off"]             # --vision modes (cpu + GPU-number modes omitted)
 
 

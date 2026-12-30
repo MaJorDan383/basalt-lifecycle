@@ -31,7 +31,7 @@ const DOWN_POLL_MS = 2000
 const NOTE = 'px-2 pb-1 text-xs text-muted-foreground'
 const MENU_LABEL =
   'px-2 py-1 text-[0.6875rem] font-semibold uppercase tracking-wide text-muted-foreground'
-const IDLE_PRESETS = [5, 15, 30, 60, 0]
+const IDLE_PRESETS = [5, 15, 0]
 
 function shortModel(id) {
   if (!id) return ''
@@ -199,7 +199,7 @@ function BasaltChip({ ctx }) {
   const ctxNow = Number(ec.max_context) || 0
   const ctxOptions = ctxOpts.map((n) => ({ value: String(n), label: fmtCtx(n) }))
   const ctxDisplay = String(ctxNow)
-  const slotOpts = (ec.slot_options && ec.slot_options.length) ? ec.slot_options : [1, 2, 4, 8]
+  const slotOpts = (ec.slot_options && ec.slot_options.length) ? ec.slot_options : [1, 2, 3, 4]
   const slotsNow = Number(ec.slots) || 1
   const slotOptions = slotOpts.map((n) => ({ value: String(n), label: String(n) }))
   const slotsDisplay = String(slotsNow)
