@@ -319,16 +319,25 @@ def _do_load(model: str):
         last_load = 0.0
         loaded = False
         while time.time() < deadline:
+            # Health first: if the target is already resident (selected from
+            # another session), don't issue a redundant /v1/load that could
+            # swap the model out from under an in-flight request.
+            try:
+                h = c.health(_BASE) or {}
+            except Exception:  # noqa: BLE001
+                h = {}
+            if h.get("loaded"):
+                resident = str(h.get("model") or "").strip().lower()
+                want = str(model or "").strip().lower()
+                if not want or not resident or resident == want or resident in want or want in resident:
+                    loaded = True
+                    break
             if time.time() - last_load >= 10:
                 try:
                     c.load_model(_BASE, model)
                 except Exception:  # noqa: BLE001
                     pass  # server auto-loads its configured pack; /v1/load is best-effort
                 last_load = time.time()
-            h = c.health(_BASE) or {}
-            if h.get("loaded"):
-                loaded = True
-                break
             time.sleep(2)
         if not loaded:
             raise RuntimeError("model did not load")

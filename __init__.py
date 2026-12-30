@@ -108,7 +108,7 @@ def _load_model_bg(client, base: str, model: str) -> None:
             _LOAD_IN_FLIGHT = False
 
 
-def _ensure_running(base_url: str) -> None:
+def _ensure_running(base_url: str, model: str = "") -> None:
     try:
         client = _module("basalt_client.py")
         launcher = _module("basalt_launch.py")
@@ -119,16 +119,19 @@ def _ensure_running(base_url: str) -> None:
             ok, _pid, _msg = launcher.launch(client, model_path=None, base=base)
             if not ok:
                 logger.debug("basalt-lifecycle: launch failed: %s", _msg)
-            return
-        # Server is up, but the model may be idle-unloaded: a prompt sent
-        # to an unloaded server never loads the model. Wake it on request.
+                return
+        # Server is up (just started or already running): if the model is
+        # idle-unloaded, wake the requested one. Fall through after a fresh
+        # launch too — a server that starts without auto-loading must not
+        # leave the first prompt hanging.
         try:
             h = client.health(base, 1.0) or {}
         except Exception:  # noqa: BLE001
             h = {}
         if h and not h.get("loaded") and not h.get("loading"):
-            model = str(h.get("model") or "").strip() or "glimmer"
-            _load_model_bg(client, base, model)
+            target = (str(model or "").strip()
+                      or str(h.get("model") or "").strip() or "glimmer")
+            _load_model_bg(client, base, target)
     except Exception:  # noqa: BLE001
         logger.debug("basalt-lifecycle: ensure-running failed", exc_info=True)
 
@@ -144,7 +147,9 @@ def on_pre_api_request(**kwargs) -> None:
         if kwargs.get("retry_count") not in (0, None):
             return
         threading.Thread(
-            target=_ensure_running, args=(DEFAULT_BASE_URL,), daemon=True, name="basalt-start"
+            target=_ensure_running,
+            args=(DEFAULT_BASE_URL, str(kwargs.get("model") or "")),
+            daemon=True, name="basalt-start",
         ).start()
     except Exception:  # noqa: BLE001
         logger.debug("basalt-lifecycle: pre_api_request failed", exc_info=True)

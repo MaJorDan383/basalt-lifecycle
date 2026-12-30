@@ -89,6 +89,50 @@ def wait_health(client_mod, base, deadline=22.0, port=DEFAULT_PORT):
 _LOCK_HOLDER_KEY = "_basalt_launch_lock_holder"
 _lock_holder = sys.modules.setdefault(_LOCK_HOLDER_KEY, {})
 _LAUNCH_LOCK = _lock_holder.setdefault("lock", threading.Lock())
+_MARKER_NAME = "_basalt_launching"
+_MARKER_STALE_S = 30.0
+
+
+def _claim_marker(marker: Path) -> bool:
+    """Claim the cross-process spawn marker with an atomic create.
+
+    Two Python processes (gateway + dashboard host) can each call launch()
+    before either has bound the port; the in-process lock can't see across
+    processes, so the marker file is the second guard. Returns True if this
+    caller owns the spawn; False if another process is mid-spawn (or a stale
+    marker was just reclaimed by a racing caller).
+    """
+    def _try() -> bool:
+        try:
+            fd = os.open(str(marker), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                if time.time() - marker.stat().st_mtime > _MARKER_STALE_S:
+                    marker.unlink()
+                    return _try()
+            except OSError:
+                return False
+            return False
+        except OSError:
+            return False
+        try:
+            os.write(fd, str(os.getpid()).encode())
+        except OSError:
+            pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return True
+
+    return _try()
+
+
+def _release_marker(marker: Path) -> None:
+    try:
+        marker.unlink()
+    except OSError:
+        pass
 
 
 def launch(client_mod, model_path=None, base="http://127.0.0.1:8080", port=DEFAULT_PORT):
@@ -120,12 +164,21 @@ def launch(client_mod, model_path=None, base="http://127.0.0.1:8080", port=DEFAU
             env = os.environ.copy()
             for k in ("PYTHONPATH", "PYTHONHOME"):
                 env.pop(k, None)
-            with open(d / LOG_NAME, "ab") as logf:
-                p = subprocess.Popen(
-                    cmd, cwd=str(d), env=env, stdin=subprocess.DEVNULL,
-                    stdout=logf, stderr=subprocess.STDOUT, **hidden_popen_kwargs()
-                )
-            ok, _h = wait_health(client_mod, base, 22.0, port=port)
+            marker = d / _MARKER_NAME
+            if not _claim_marker(marker):
+                # Another process is mid-spawn; wait for its /health instead
+                # of spawning a second basalt.exe on the same port.
+                ok, _h = wait_health(client_mod, base, 22.0, port=port)
+                return True, None, "already starting (other process)" if ok else "another process is starting Basalt"
+            try:
+                with open(d / LOG_NAME, "ab") as logf:
+                    p = subprocess.Popen(
+                        cmd, cwd=str(d), env=env, stdin=subprocess.DEVNULL,
+                        stdout=logf, stderr=subprocess.STDOUT, **hidden_popen_kwargs()
+                    )
+                ok, _h = wait_health(client_mod, base, 22.0, port=port)
+            finally:
+                _release_marker(marker)
     except Exception as e:  # noqa: BLE001 - launcher must never break a turn
         return False, None, f"spawn failed: {e}"
     if ok:
