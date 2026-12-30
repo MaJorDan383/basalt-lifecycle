@@ -1,0 +1,118 @@
+"""Locate and launch the local Basalt-RTX40 CUDA server, hidden (no console flash).
+
+Stdlib-only and importable by both the Hermes gateway half and the dashboard half.
+Basalt is a portable prebuilt: bin/basalt.exe serve --config basalt_config.json.
+The persisted config already points at the kept Unbound STQ-3.50 pack with
+fp8 KV / 262144 ctx / vision dynamic / spec16 / reserve256 / port 8080.
+"""
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+import time
+from pathlib import Path
+
+DEFAULT_PORT = 8080
+CONFIG_NAME = "basalt_config.json"
+LOG_NAME = "_basalt_serve.log"
+
+ENGINE_DIRS = (
+    r"C:/Users/MaJor/Github/Basalt-RTX40",
+    r"C:/Users/MaJor/Github/Basalt-4090",
+    r"C:/Users/MaJor/Github/Basalt-Ada",
+)
+EXE_REL = ("bin/basalt.exe",)
+
+
+def find_engine(explicit: str = ""):
+    cands = []
+    if explicit:
+        cands.append(Path(explicit))
+    env = os.environ.get("BASALT_HOME")
+    if env:
+        cands.append(Path(env))
+    cands.extend(Path(x) for x in ENGINE_DIRS)
+    for d in cands:
+        try:
+            d = d.expanduser().resolve()
+        except Exception:
+            continue
+        if not d.is_dir():
+            continue
+        for rel in EXE_REL:
+            exe = d / rel
+            if exe.is_file():
+                return d, exe
+    return None, None
+
+
+def models_dir(engine_dir) -> Path:
+    return Path(engine_dir) / "models"
+
+
+def hidden_popen_kwargs():
+    kw = {}
+    if os.name == "nt":
+        # CREATE_NO_WINDOW only. strata-lifecycle notes DETACHED_PROCESS (0x8) is the
+        # wrong flag for a GUI-spawned child; CREATE_NO_WINDOW suppresses the console.
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 0
+        kw["startupinfo"] = si
+    return kw
+
+
+def port_open(host="127.0.0.1", port=DEFAULT_PORT, timeout=0.6):
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def wait_health(client_mod, base, deadline=22.0):
+    end = time.monotonic() + deadline
+    while time.monotonic() < end:
+        if port_open():
+            h = client_mod.health(base, 1.0)
+            if h is not None:
+                return True, h
+        time.sleep(0.7)
+    return False, None
+
+
+def launch(client_mod, model_path=None, base="http://127.0.0.1:8080", port=DEFAULT_PORT):
+    """Start basalt serve. Returns (ok, pid, message). Never raises."""
+    try:
+        if port_open():
+            h = client_mod.health(base, 1.0)
+            if h is not None:
+                return True, None, "already up"
+        d, exe = find_engine()
+        if exe is None:
+            return False, None, "basalt.exe not found in known engine dirs"
+        cfg = d / CONFIG_NAME
+        logf = open(d / LOG_NAME, "ab")
+        env = os.environ.copy()
+        for k in ("PYTHONPATH", "PYTHONHOME"):
+            env.pop(k, None)
+        if cfg.is_file():
+            cmd = [str(exe), "serve", "--config", str(cfg)]
+        elif model_path:
+            cmd = [str(exe), "serve", str(model_path), "--alias", "glimmer", "--gpu", "0",
+                   "--kv", "fp8", "--max-context", "262144", "--vision", "dynamic",
+                   "--spec", "16", "--vram-reserve-mib", "256", "--port", str(port)]
+        else:
+            return False, None, "no basalt_config.json and no model path given"
+        p = subprocess.Popen(
+            cmd, cwd=str(d), env=env, stdin=subprocess.DEVNULL,
+            stdout=logf, stderr=subprocess.STDOUT, **hidden_popen_kwargs()
+        )
+    except Exception as e:  # noqa: BLE001 - launcher must never break a turn
+        return False, None, f"spawn failed: {e}"
+    ok, _h = wait_health(client_mod, base, 22.0)
+    if ok:
+        return True, p.pid, "started"
+    return True, p.pid, "spawned; model still loading behind /health (see serve log)"

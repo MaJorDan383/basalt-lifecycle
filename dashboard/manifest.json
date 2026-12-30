@@ -1,0 +1,9 @@
+{
+  "name": "basalt-lifecycle",
+  "label": "Basalt",
+  "description": "Local Basalt-RTX40 (CUDA) residency: status-bar chip with decode t/s + loaded model, one-click load/unload, idle auto-sleep, Hermes picker auto-load, and the Basalt web UI in a sidebar pane.",
+  "icon": "ServerCog",
+  "version": "0.1.0",
+  "api": "plugin_api.py",
+  "tab": { "hidden": true }
+}

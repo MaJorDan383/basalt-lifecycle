@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+*.log
+_runtime.json
+_settings_override.json
+*.zip
+.git/

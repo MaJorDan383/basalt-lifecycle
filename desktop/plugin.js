@@ -1,0 +1,293 @@
+/**
+ * Basalt-RTX40 lifecycle chip — desktop half.
+ *
+ * Status-bar chip for the local Basalt CUDA server (OpenAI-compatible,
+ * http://127.0.0.1:8080). Menu: every found *.basalt pack with a per-row
+ * Load / Unload action, and a chip-adjustable idle auto-sleep setting.
+ *
+ * Picker auto-load: selecting a Basalt model in the Hermes model picker starts
+ * the engine (POST /load) and opens the Basalt web UI in the Hermes sidebar
+ * browser pane. Mirrors the proven strata-lifecycle + music-studio SDK seams.
+ * Plain ESM, jsx() calls (no JSX syntax), namespace SDK import for back-compat.
+ */
+import * as sdk from '@hermes/plugin-sdk'
+import { useEffect, useRef, useState } from 'react'
+import { jsx } from 'react/jsx-runtime'
+
+const {
+  cn, Codicon, DropdownMenu, DropdownMenuContent, DropdownMenuItem,
+  DropdownMenuSeparator, DropdownMenuTrigger, SandboxedFrame,
+  ROUTES_AREA, SIDEBAR_NAV_AREA, useQuery, useValue, host
+} = sdk
+
+const ID = 'basalt-lifecycle'
+const PATH = '/basalt'
+const BASALT_URL = 'http://127.0.0.1:8080/'
+const POLL_MS = 3000
+const BUSY_POLL_MS = 1000
+const DOWN_POLL_MS = 2000
+const NOTE = 'px-2 pb-1 text-xs text-muted-foreground'
+const MENU_LABEL =
+  'px-2 py-1 text-[0.6875rem] font-semibold uppercase tracking-wide text-muted-foreground'
+const IDLE_PRESETS = [5, 15, 30, 60, 0]
+
+function shortModel(id) {
+  if (!id) return ''
+  const base = String(id).split(/[\\/]/).filter(Boolean).pop() || String(id)
+  return base.replace(/\.basalt$/i, '')
+}
+
+function family(id) {
+  const t = String(id || '')
+  if (/glimmer/i.test(t)) return 'Glimmer'
+  if (/qwen/i.test(t)) return 'Qwen'
+  if (/mistral/i.test(t)) return 'Mistral'
+  if (/gemma/i.test(t)) return 'Gemma'
+  if (/deepseek/i.test(t)) return 'DeepSeek'
+  if (/inkling/i.test(t)) return 'Inkling'
+  return shortModel(t).slice(0, 8)
+}
+
+function label(state) {
+  if (!state || state.ok === false) return 'Basalt ?'
+  if (!state.server_up) return 'Basalt off'
+  const m = state.loaded && state.loaded[0]
+  if (m) {
+    const tps = typeof state.tps === 'number' && state.tps > 0 ? ` ${Math.round(state.tps)}t/s` : ''
+    return `Basalt ${family(m)}${tps}`
+  }
+  return 'Basalt idle'
+}
+
+function BasaltFrame({ ctx }) {
+  // First-party trusted loopback page that calls its own /v1 + /api, so the frame
+  // needs same-origin (unlike an untrusted postMessage bridge). Loopback-only, no key.
+  return jsx('div', { style: { width: '100%', height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 } }, [
+    jsx(SandboxedFrame, {
+      key: 'basalt-webui',
+      src: BASALT_URL,
+      title: 'Basalt',
+      sandbox: 'allow-scripts allow-same-origin allow-forms allow-downloads',
+      style: { flex: 1, width: '100%', border: 'none', display: 'block', background: 'transparent' }
+    }),
+    jsx('div', {
+      key: 'bar',
+      style: { display: 'flex', alignItems: 'center', gap: 12, padding: '6px 10px', borderTop: '1px solid rgba(127,127,127,0.25)', fontSize: 12 }
+    }, [
+      jsx('span', { key: 'u', style: { opacity: 0.65 }, children: BASALT_URL }),
+      jsx('button', {
+        key: 'open', type: 'button',
+        style: { background: 'transparent', border: 'none', color: 'inherit', font: 'inherit', fontSize: 12, cursor: 'pointer', textDecoration: 'underline', padding: 0 },
+        onClick: () => { try { ctx.os && ctx.os.openExternal && ctx.os.openExternal(BASALT_URL) } catch { /* noop */ } },
+        children: 'Open in browser ↗'
+      })
+    ])
+  ])
+}
+
+function BasaltChip({ ctx }) {
+  const [pollMs, setPollMs] = useState(POLL_MS)
+  const status = useQuery({
+    queryKey: [ID, 'status'],
+    queryFn: () => ctx.rest('/status'),
+    refetchInterval: pollMs
+  })
+  const pickedModel = useValue(host.state.model)
+  const [busyUnload, setBusyUnload] = useState(false)
+  const [busyLoad, setBusyLoad] = useState(false)
+  const [notice, setNotice] = useState('')
+  const timerRef = useRef(null)
+  const aliveRef = useRef(true)
+  const pickBaseline = useRef(null)
+  const autoLoadRef = useRef('')
+
+  useEffect(() => () => {
+    aliveRef.current = false
+    if (timerRef.current) clearTimeout(timerRef.current)
+  }, [])
+
+  const state = status.data || { ok: false }
+  const up = Boolean(state.server_up)
+  const loaded = state.loaded || []
+  const model = loaded[0] || state.model || ''
+  const resident = loaded.length > 0
+  const busy = Boolean(busyUnload)
+  const serverBusy = state.busy || {}
+  const loadInFlight = Boolean(serverBusy.loading) || busyLoad
+  const phase = serverBusy.phase || ''
+  const wantModel = state.default_model || state.model || ''
+  const idleMin = typeof state.idle_minutes === 'number' ? state.idle_minutes : 15
+  const autostart = state.autostart !== false
+
+  useEffect(() => {
+    setNotice('')
+  }, [status.data && status.data.model, status.data && status.data.server_up])
+
+  useEffect(() => {
+    const d = status.data || {}
+    const sb = Boolean(d.busy && d.busy.loading)
+    setPollMs(sb || busyLoad ? BUSY_POLL_MS : d.server_up ? POLL_MS : DOWN_POLL_MS)
+  }, [status.data, busyLoad])
+
+  const refetchSoon = () => {
+    let tries = 0
+    const tick = () => {
+      if (!aliveRef.current) return
+      tries += 1
+      status.refetch()
+      if (tries < 10) timerRef.current = setTimeout(tick, 700)
+    }
+    timerRef.current = setTimeout(tick, 700)
+  }
+
+  const unload = () => {
+    setBusyUnload(true); setNotice('')
+    ctx.rest('/unload', { method: 'POST', body: { model }, timeoutMs: 210000 })
+      .then((r) => {
+        if (!aliveRef.current) return
+        if (r && r.ok === false) { setBusyUnload(false); setNotice(r.error || 'unload failed'); status.refetch(); return }
+        refetchSoon()
+        setTimeout(() => { if (aliveRef.current) setBusyUnload(false) }, 8000)
+      })
+      .catch((e) => { if (aliveRef.current) { setBusyUnload(false); setNotice((e && e.message) || 'unload failed'); status.refetch() } })
+  }
+
+  const load = (modelId) => {
+    const target = String(modelId || wantModel || '').trim()
+    if (!target) return
+    setBusyLoad(true); setNotice('')
+    ctx.rest('/load', { method: 'POST', body: { model: target }, timeoutMs: 30000 })
+      .then((r) => {
+        if (!aliveRef.current) return
+        setBusyLoad(false)
+        if (r && r.ok === false) setNotice(r.error || 'load failed')
+        status.refetch()
+        // Auto-open the Basalt web UI in the Hermes sidebar pane on chip/picker load.
+        try { if (typeof ctx.navigate === 'function') ctx.navigate(PATH) } catch { /* noop */ }
+      })
+      .catch((e) => { if (aliveRef.current) { setBusyLoad(false); setNotice((e && e.message) || 'load failed'); status.refetch() } })
+  }
+
+  const saveIdle = (mins) => {
+    ctx.rest('/settings', { method: 'POST', body: { idle_minutes: mins } })
+      .then(() => status.refetch()).catch(() => {})
+  }
+
+  const cycleIdle = () => {
+    const idx = IDLE_PRESETS.indexOf(idleMin)
+    const next = IDLE_PRESETS[(idx + 1) % IDLE_PRESETS.length]
+    saveIdle(next)
+  }
+  const idleLabel = idleMin > 0 ? `${idleMin} min` : 'off'
+  const nextIdle = (() => { const i = IDLE_PRESETS.indexOf(idleMin); const n = IDLE_PRESETS[(i + 1) % IDLE_PRESETS.length]; return n > 0 ? `${n} min` : 'off' })()
+
+  // Hermes model-picker auto-load: a Basalt pick becomes a Load + sidebar open.
+  useEffect(() => {
+    const picked = String(pickedModel || '').trim()
+    if (pickBaseline.current === null) { pickBaseline.current = picked; return }
+    if (!picked || picked === pickBaseline.current) return
+    pickBaseline.current = picked
+    const d = status.data || {}
+    const known = new Set([
+      ...((d.models || []).map((m) => String((m && m.id) || '').toLowerCase())),
+      ...(d.served_ids || []).map((x) => String(x).toLowerCase()),
+      String(d.default_model || '').toLowerCase(),
+      String(d.configured_model || '').toLowerCase()
+    ].filter(Boolean))
+    const p = picked.toLowerCase()
+    const isBasalt = [...known].some((id) => id && (p === id || p.endsWith('/' + id) || p.includes(id)))
+    if (!isBasalt) return
+    if (d.autostart === false) return
+    const resident = (d.loaded || []).map((s) => String(s).toLowerCase())
+    if (resident.some((s) => s && (s === p || p.endsWith('/' + s) || s.includes(p)))) return
+    if ((d.busy && d.busy.loading) || busyLoad) return
+    if (autoLoadRef.current === p) return
+    autoLoadRef.current = p
+    load(picked)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickedModel])
+
+  const progressNote = loadInFlight
+    ? (phase === 'loading' ? `Loading ${shortModel(serverBusy.target || wantModel)}…`
+      : phase === 'unloading' ? 'Freeing VRAM…'
+      : 'Starting Basalt…')
+    : null
+
+  return jsx(DropdownMenu, {
+    children: [
+      jsx(DropdownMenuTrigger, {
+        asChild: true,
+        children: jsx('button', {
+          type: 'button',
+          title: resident && model ? `${model}${state.tps ? ` · ${Math.round(state.tps)} t/s` : ''}` : label(state),
+          className: cn('hermes-basalt-chip inline-flex h-full items-center gap-1 px-1.5 text-[0.6875rem] text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover) hover:text-foreground',
+            up && resident && 'hermes-basalt-chip-hot', !up && 'hermes-basalt-chip-off'),
+          children: [
+            jsx(Codicon, { name: busy || loadInFlight ? 'sync' : up ? 'server-process' : 'server', spinning: Boolean(busy || loadInFlight), className: 'hermes-basalt-chip-icon' }),
+            jsx('span', { className: 'hermes-basalt-chip-label', children: label(state) })
+          ]
+        })
+      }),
+      jsx(DropdownMenuContent, {
+        align: 'end',
+        className: 'w-64',
+        children: [
+          jsx('div', { className: MENU_LABEL, children: 'Models' }),
+          ...(state.models || []).map((entry) => {
+            const rowResident = Boolean(entry.resident)
+            const rowDisabled = loadInFlight || busy
+            const rowBusy = rowResident ? busy : loadInFlight
+            return jsx(DropdownMenuItem, {
+              key: `model-${entry.id}`,
+              title: entry.id,
+              disabled: rowDisabled,
+              onSelect: () => { if (rowDisabled) return; if (rowResident) unload(); else load(entry.id) },
+              children: [
+                jsx(Codicon, { name: rowBusy ? 'sync' : rowResident ? 'debug-stop' : 'play', spinning: Boolean(rowBusy), className: 'mr-2 text-xs' }),
+                jsx('span', { className: 'font-medium', children: rowResident ? (busy ? 'Freeing…' : 'Unload') : (loadInFlight ? 'Loading…' : 'Load') }),
+                jsx('span', { title: entry.id, className: 'ml-2 truncate text-muted-foreground', children: shortModel(entry.id) })
+              ]
+            })
+          }),
+          !(state.models || []).length ? jsx('div', { className: NOTE, children: up ? 'No models found.' : 'Basalt off — Load starts the engine.' }) : null,
+          jsx(DropdownMenuSeparator, {}),
+          jsx(DropdownMenuItem, {
+            onSelect: cycleIdle,
+            title: 'Idle auto-sleep: engine releases VRAM after this many minutes without generation. Click to cycle.',
+            children: [
+              jsx(Codicon, { name: idleMin > 0 ? 'check' : 'blank', className: 'mr-2 text-xs' }),
+              `Idle unload: ${idleLabel}  (click → ${nextIdle})`
+            ]
+          }),
+          progressNote ? jsx('div', { className: NOTE, children: progressNote }) : null,
+          notice ? jsx('div', { className: NOTE, children: notice }) : null,
+          !notice && serverBusy.phase === 'error' && serverBusy.error ? jsx('div', { className: NOTE, children: serverBusy.error }) : null
+        ]
+      })
+    ]
+  })
+}
+
+const CHIP_CSS = `
+.hermes-basalt-chip { white-space: nowrap; }
+.hermes-basalt-chip-icon { font-size: 12px; opacity: .7; }
+.hermes-basalt-chip-hot .hermes-basalt-chip-icon { opacity: 1; }
+.hermes-basalt-chip-off .hermes-basalt-chip-label { opacity: .6; }
+.hermes-basalt-chip-label { white-space: nowrap; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; }
+`
+
+export default {
+  id: ID,
+  name: 'Basalt',
+  defaultEnabled: true,
+  register(ctx) {
+    const style = document.createElement('style')
+    style.textContent = CHIP_CSS
+    document.head.append(style)
+    ctx.onDispose(() => style.remove())
+
+    ctx.register({ id: 'basalt-chip', area: 'statusBar.right', order: 34, render: () => jsx(BasaltChip, { ctx }) })
+    ctx.register({ id: 'basalt-frame', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(BasaltFrame, { ctx }) })
+    ctx.register({ id: 'basalt-nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: 'Basalt', codicon: 'server-process' } })
+  }
+}

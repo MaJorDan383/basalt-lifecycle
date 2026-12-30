@@ -1,0 +1,208 @@
+"""Stdlib HTTP/control + local-state client for a Basalt-RTX40 (CUDA) server.
+
+Shared by the Hermes gateway half (__init__.py, import-only) and the dashboard
+API half (dashboard/plugin_api.py). No Hermes imports, no third-party deps.
+
+Basalt native control plane (Basalt-RTX40 serve/api/openapi.py):
+  GET  /health  /v1/models  /metrics  /slots  /props  /status
+  POST /v1/load  /v1/unload  /sleep  /wake  /pause {unload:true}
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+DEFAULT_BASE = "http://127.0.0.1:8080"
+OVERRIDE_NAME = "_settings_override.json"
+RUNTIME_NAME = "_runtime.json"
+
+DEFAULTS = {
+    "autostart": True,
+    "sync_models": True,
+    "unload_on_switch": True,
+    "idle_minutes": 15,
+}
+HEALTH_TIMEOUT = 2.5
+REQ_TIMEOUT = 30.0
+LONG_TIMEOUT = 200.0
+
+
+def api_root(base_url: str) -> str:
+    return (base_url or DEFAULT_BASE).rstrip("/")
+
+
+def _req(url, method="GET", payload=None, timeout=REQ_TIMEOUT):
+    data = None
+    headers = {"Accept": "application/json"}
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read().decode("utf-8", "replace")
+            try:
+                return r.status, json.loads(raw) if raw.strip() else {}
+            except Exception:
+                return r.status, {"_raw": raw[:500]}
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "replace")
+        try:
+            j = json.loads(body)
+        except Exception:
+            j = {"error": body[:300]}
+        return e.code, j
+    except Exception as e:  # connection refused / timeout / DNS
+        return 0, {"error": str(e)}
+
+
+def health(base=DEFAULT_BASE, timeout=HEALTH_TIMEOUT):
+    st, j = _req(f"{api_root(base)}/health", "GET", None, timeout)
+    return j if st == 200 and isinstance(j, dict) else None
+
+
+def is_up(base=DEFAULT_BASE):
+    return health(base, 1.2) is not None
+
+
+def list_models(base=DEFAULT_BASE):
+    st, j = _req(f"{api_root(base)}/v1/models", "GET", None, 5.0)
+    out = []
+    if st == 200 and isinstance(j, dict):
+        for m in j.get("data", []) or []:
+            mid = m.get("id") if isinstance(m, dict) else None
+            if mid:
+                out.append(str(mid))
+    return out
+
+
+def _find_tps(obj):
+    """Recursively pull the largest plausible decode t/s from /metrics or /slots."""
+    best = None
+
+    def walk(o):
+        nonlocal best
+        if isinstance(o, dict):
+            for k, v in o.items():
+                kl = str(k).lower()
+                if isinstance(v, (int, float)) and v > 0 and any(
+                    s in kl for s in ("predicted_per_second", "tokens_per_second", "tps", "decode_tps", "gen_tps")
+                ):
+                    if best is None or v > best:
+                        best = float(v)
+                walk(v)
+        elif isinstance(o, list):
+            for x in o:
+                walk(x)
+
+    walk(obj)
+    return best
+
+
+def metrics(base=DEFAULT_BASE):
+    """Best-effort {tps, model, loaded}; never raises."""
+    root = api_root(base)
+    h = health(base, 1.2) or {}
+    tps = None
+    st, j = _req(f"{root}/metrics", "GET", None, 4.0)
+    if st == 200:
+        tps = _find_tps(j)
+    if tps is None:
+        st2, slots = _req(f"{root}/slots", "GET", None, 3.0)
+        if st2 == 200 and isinstance(slots, list) and slots:
+            tps = _find_tps(slots)
+    return {"tps": tps, "model": h.get("model"), "loaded": h.get("loaded"), "health": h}
+
+
+def load_model(base, model):
+    return _req(f"{api_root(base)}/v1/load", "POST", {"model": model or ""}, 30.0)
+
+
+def unload_model(base, model=None):
+    root = api_root(base)
+    st, j = _req(f"{root}/v1/unload", "POST", {"model": model or ""}, LONG_TIMEOUT)
+    if st == 200:
+        return st, j
+    # Basalt external-GPU ownership protocol: full release via /pause {unload:true}.
+    return _req(f"{root}/pause", "POST", {"unload": True}, LONG_TIMEOUT)
+
+
+def sleep_model(base):
+    return _req(f"{api_root(base)}/sleep", "POST", {}, 60.0)
+
+
+def wake(base):
+    return _req(f"{api_root(base)}/wake", "POST", {}, 60.0)
+
+
+def scan_models(models_dir):
+    out = []
+    p = Path(models_dir)
+    if not p.is_dir():
+        return out
+    for f in sorted(p.glob("*.basalt")):
+        try:
+            sz = f.stat().st_size
+        except OSError:
+            sz = 0
+        out.append({
+            "id": f.stem,
+            "file": f.name,
+            "path": str(f),
+            "bytes": sz,
+            "gb": round(sz / 1e9, 2),
+            "resident": False,
+        })
+    return out
+
+
+def _read_json(path, default):
+    try:
+        d = json.loads(Path(path).read_text(encoding="utf-8", errors="replace"))
+        return d if isinstance(d, dict) else dict(default)
+    except Exception:
+        return dict(default)
+
+
+def _write_json_atomic(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def load_settings(plugin_dir):
+    d = Path(plugin_dir)
+    over = _read_json(d / OVERRIDE_NAME, {})
+    s = dict(DEFAULTS)
+    for k, v in over.items():
+        if k in DEFAULTS or k in ("idle_minutes", "unload_on_switch", "autostart", "sync_models"):
+            s[k] = v
+    return s
+
+
+def save_settings(plugin_dir, patch):
+    d = Path(plugin_dir)
+    cur = _read_json(d / OVERRIDE_NAME, {})
+    if isinstance(patch, dict):
+        cur.update(patch)
+    _write_json_atomic(d / OVERRIDE_NAME, cur)
+    return load_settings(plugin_dir)
+
+
+def read_runtime(plugin_dir):
+    return _read_json(Path(plugin_dir) / RUNTIME_NAME, {})
+
+
+def write_runtime(plugin_dir, data):
+    d = Path(plugin_dir)
+    cur = _read_json(d / RUNTIME_NAME, {})
+    if isinstance(data, dict):
+        cur.update(data)
+    _write_json_atomic(d / RUNTIME_NAME, cur)
+    return cur
