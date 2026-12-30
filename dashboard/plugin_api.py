@@ -338,14 +338,20 @@ def _slots_busy(c) -> bool:
 
 
 def _idle_watch():
-    c = client()
+    try:
+        c = client()
+    except Exception:  # noqa: BLE001 - nothing to watch without the client
+        return
     last_active = time.monotonic()
     asleep = False
     while True:
         time.sleep(30)
         try:
             s = c.load_settings(_PLUGIN_DIR)
-            mins = s.get("idle_minutes", 15)
+            try:
+                mins = int(s.get("idle_minutes", 15))
+            except Exception:  # noqa: BLE001 - bad override value (e.g. "15")
+                mins = 15
             if not mins or mins <= 0:
                 asleep = False
                 continue
@@ -361,7 +367,15 @@ def _idle_watch():
                 last_active = now
                 asleep = False
             elif not asleep and now - last_active > mins * 60:
-                c.sleep_model(_BASE)
+                # Idle-sleep the loaded model by alias: VRAM freed, and the
+                # next request wakes it (no /wake needed). On Windows the
+                # driver checkpoint is Linux-only, so /sleep answers
+                # "unsupported" and the server's Windows fallback is an
+                # unload — the next request swaps the model back in.
+                alias = str(h.get("model") or "")
+                _st, sj = c.sleep_model(_BASE, alias)
+                if isinstance(sj, dict) and sj.get("status") == "unsupported":
+                    c.unload_model(_BASE, alias)
                 asleep = True
                 last_active = now
         except Exception:  # noqa: BLE001 - watcher must never die
@@ -400,7 +414,6 @@ def status():
     engine_loaded = bool(h.get("loaded"))
     engine_loading = bool(h.get("loading"))
     loaded_id = str(h.get("model") or "").strip()
-    idset = {str(x).lower() for x in ids}
     if up and engine_loaded:
         loaded = [loaded_id] if loaded_id else list(ids)
     else:
@@ -543,9 +556,14 @@ def set_engine_config(body: dict = None):
     if max_ctx is not None and entry.get("max-context") != max_ctx:
         entry["max-context"] = max_ctx
         changed = True
-    if slots is not None and int(entry.get("max-running") or 1) != slots:
-        entry["max-running"] = slots
-        changed = True
+    if slots is not None:
+        try:
+            cur_slots = int(entry.get("max-running") or 1)
+        except Exception:  # noqa: BLE001 - non-numeric max-running in the file
+            cur_slots = 1
+        if cur_slots != slots:
+            entry["max-running"] = slots
+            changed = True
     if vision is not None and str(entry.get("vision") or "").lower() != vision:
         entry["vision"] = vision
         changed = True
@@ -599,8 +617,6 @@ def set_engine_config(body: dict = None):
 #     warmed, so a lookalike id on another provider never loads Basalt;
 #   * already-resident / busy are respected via health + _BUSY.
 
-import os as _os2
-
 _PICKER_WATCH_S = 2.0
 _picker_seen = {}
 _picker_seen_lock = threading.Lock()
@@ -616,7 +632,7 @@ def _hermes_home2():
     The dashboard process may not carry HERMES_HOME; anchor on the plugin's own
     path (<home>/plugins/<id>) and the standard AppData location, like Unsloth.
     """
-    env = str(_os2.environ.get("HERMES_HOME") or "").strip()
+    env = str(os.environ.get("HERMES_HOME") or "").strip()
     cands = []
     if env:
         cands.append(Path(env))
@@ -688,6 +704,7 @@ def _picker_tick2(seen, current, served):
 
 
 def _warm_now2(model):
+    global _WORKER_IN_FLIGHT
     try:
         if _BUSY.get("loading") or _WORKER_IN_FLIGHT:
             return
@@ -697,8 +714,17 @@ def _warm_now2(model):
             str(model).strip().lower(), ""
         ):
             return
-        threading.Thread(target=_do_load, args=(model,), name="basalt-picker-warm", daemon=True).start()
-    except Exception:
+        _WORKER_IN_FLIGHT = True
+
+        def _run():
+            global _WORKER_IN_FLIGHT
+            try:
+                _do_load(model)
+            finally:
+                _WORKER_IN_FLIGHT = False
+
+        threading.Thread(target=_run, name="basalt-picker-warm", daemon=True).start()
+    except Exception:  # noqa: BLE001
         pass
 
 

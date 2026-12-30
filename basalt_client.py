@@ -161,8 +161,13 @@ def unload_model(base, model=None):
     return _req(f"{root}/pause", "POST", {"unload": True}, LONG_TIMEOUT)
 
 
-def sleep_model(base):
-    return _req(f"{api_root(base)}/sleep", "POST", {}, 60.0)
+def sleep_model(base, model=""):
+    """Idle-sleep one model: {\"model\": NAME} frees its VRAM and the next
+    request wakes it. An empty body is sleep_control — every loaded model
+    held until POST /wake — which nothing here sends, so always pass the
+    model when one is known."""
+    payload = {"model": model} if model else {}
+    return _req(f"{api_root(base)}/sleep", "POST", payload, 60.0)
 
 
 def wake(base):

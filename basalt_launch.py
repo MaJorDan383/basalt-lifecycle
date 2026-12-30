@@ -3,7 +3,8 @@
 Stdlib-only and importable by both the Hermes gateway half and the dashboard half.
 Basalt is a portable prebuilt: bin/basalt.exe serve --config basalt_config.json.
 The persisted config already points at the kept Unbound STQ-3.50 pack with
-fp8 KV / 262144 ctx / vision dynamic / spec16 / reserve256 / port 8080.
+nvfp4 KV / 524288 ctx / vision dynamic / spec16 / reserve300 / max-running 2 /
+port 8080.
 """
 from __future__ import annotations
 
