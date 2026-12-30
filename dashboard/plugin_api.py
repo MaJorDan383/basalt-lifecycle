@@ -210,18 +210,36 @@ def _do_restart(model: str = ""):
         ok, _pid, msg = ln.launch(c, model_path=None, base=_BASE)
         if not ok:
             raise RuntimeError(msg or "engine start failed")
+        # launch() can return before /health answers (22s wait); wait for the
+        # server, then load + poll with retries until the model is resident.
+        # A single load fired before readiness was silently lost.
+        deadline = time.time() + 30
+        while time.time() < deadline and not c.is_up(_BASE):
+            time.sleep(0.5)
+        if not c.is_up(_BASE):
+            raise RuntimeError("Basalt did not answer /health after restart")
+        if not model:
+            entry = _model_entry(_read_engine_config())
+            if isinstance(entry, dict):
+                model = str(entry.get("alias") or "").strip()
         _set_busy(loading=True, phase="loading", target=model, error="")
-        try:
-            if model:
-                c.load_model(_BASE, model)
-        except Exception:  # noqa: BLE001
-            pass
-        deadline = time.time() + 240
+        deadline = time.time() + 300
+        last_load = 0.0
+        loaded = False
         while time.time() < deadline:
+            if model and time.time() - last_load >= 10:
+                try:
+                    c.load_model(_BASE, model)
+                except Exception:  # noqa: BLE001
+                    pass
+                last_load = time.time()
             h = c.health(_BASE) or {}
             if h.get("loaded"):
+                loaded = True
                 break
             time.sleep(2)
+        if not loaded:
+            raise RuntimeError("model did not load after restart")
         c.write_runtime(_PLUGIN_DIR, {"last_restart_at": time.time()})
     except Exception as e:  # noqa: BLE001
         _set_busy(error=str(e)[:300], phase="error")
@@ -242,16 +260,23 @@ def _do_load(model: str):
             if not ok:
                 raise RuntimeError(msg or "engine start failed")
         _set_busy(phase="loading")
-        try:
-            c.load_model(_BASE, model)
-        except Exception:
-            pass  # server auto-loads its configured pack; /v1/load is best-effort
-        deadline = time.time() + 180
+        deadline = time.time() + 300
+        last_load = 0.0
+        loaded = False
         while time.time() < deadline:
+            if time.time() - last_load >= 10:
+                try:
+                    c.load_model(_BASE, model)
+                except Exception:  # noqa: BLE001
+                    pass  # server auto-loads its configured pack; /v1/load is best-effort
+                last_load = time.time()
             h = c.health(_BASE) or {}
             if h.get("loaded"):
+                loaded = True
                 break
             time.sleep(2)
+        if not loaded:
+            raise RuntimeError("model did not load")
         c.write_runtime(_PLUGIN_DIR, {"last_load_at": time.time(), "model": model})
     except Exception as e:  # noqa: BLE001 - report to chip, never raise in worker
         _set_busy(error=str(e)[:300], phase="error")
@@ -281,6 +306,37 @@ def _do_unload(model: str):
 
 # ── idle auto-sleep watcher (engine-observed activity; Basalt /sleep + /wake) ──
 
+def _slots_busy(c) -> bool:
+    """True while any Basalt slot is mid-request. /slots is the live signal:
+    `is_processing`, a non-idle `state`, or a current `tok_s` rate. /metrics
+    figures are history/best, so they must not count as activity."""
+    try:
+        sl = c.slots(_BASE)
+    except Exception:  # noqa: BLE001
+        sl = []
+    if isinstance(sl, list) and sl:
+        for s in sl:
+            if not isinstance(s, dict):
+                continue
+            if s.get("is_processing"):
+                return True
+            state = str(s.get("state") or "").strip().lower()
+            if state and state not in ("idle", "paused"):
+                return True
+            try:
+                if float(s.get("tok_s") or 0) > 0.5:
+                    return True
+            except Exception:  # noqa: BLE001
+                pass
+        return False
+    # No slot list (server down / older build): fall back to the current rate.
+    try:
+        mt = c.metrics(_BASE)
+        return isinstance(mt.get("tps"), (int, float)) and mt["tps"] > 0.5
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _idle_watch():
     c = client()
     last_active = time.monotonic()
@@ -291,20 +347,17 @@ def _idle_watch():
             s = c.load_settings(_PLUGIN_DIR)
             mins = s.get("idle_minutes", 15)
             if not mins or mins <= 0:
+                asleep = False
                 continue
             h = c.health(_BASE, 1.0)
             if not h or not h.get("loaded"):
+                # Nothing resident: clear the latch and restart the idle
+                # clock so a later wake gets a full idle window.
                 asleep = False
+                last_active = time.monotonic()
                 continue
-            active = False
-            try:
-                mt = c.metrics(_BASE)
-                if isinstance(mt.get("tps"), (int, float)) and mt["tps"] > 0.5:
-                    active = True
-            except Exception:  # noqa: BLE001
-                active = False
             now = time.monotonic()
-            if active:
+            if _slots_busy(c):
                 last_active = now
                 asleep = False
             elif not asleep and now - last_active > mins * 60:

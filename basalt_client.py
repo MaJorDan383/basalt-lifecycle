@@ -91,8 +91,9 @@ def models_info(base=DEFAULT_BASE):
 
 
 def shutdown(base=DEFAULT_BASE):
-    """Stop the server gracefully (loopback; no API key needed)."""
-    return _req(f"{api_root(base)}/shutdown", "POST", None, 20.0)
+    """Stop the server gracefully (loopback; no API key needed). The handler
+    demands an application/json body ("send an empty JSON object")."""
+    return _req(f"{api_root(base)}/shutdown", "POST", {}, 20.0)
 
 
 def props(base=DEFAULT_BASE):
@@ -111,7 +112,8 @@ def _find_tps(obj):
             for k, v in o.items():
                 kl = str(k).lower()
                 if isinstance(v, (int, float)) and v > 0 and any(
-                    s in kl for s in ("predicted_per_second", "tokens_per_second", "tps", "decode_tps", "gen_tps")
+                    s in kl for s in ("predicted_per_second", "tokens_per_second", "tps", "decode_tps",
+                                      "gen_tps", "tok_s", "decode_tok_s")
                 ):
                     if best is None or v > best:
                         best = float(v)
@@ -124,18 +126,25 @@ def _find_tps(obj):
     return best
 
 
+def slots(base=DEFAULT_BASE):
+    """GET /slots payload (list of slot dicts) or []."""
+    st, j = _req(f"{api_root(base)}/slots", "GET", None, 3.0)
+    return j if st == 200 and isinstance(j, list) else []
+
+
 def metrics(base=DEFAULT_BASE):
-    """Best-effort {tps, model, loaded}; never raises."""
+    """Best-effort {tps, model, loaded}; never raises. Current per-slot tok_s first
+    (live), then /metrics figures (history/best)."""
     root = api_root(base)
     h = health(base, 1.2) or {}
     tps = None
-    st, j = _req(f"{root}/metrics", "GET", None, 4.0)
-    if st == 200:
-        tps = _find_tps(j)
+    sl = slots(base)
+    if sl:
+        tps = _find_tps(sl)
     if tps is None:
-        st2, slots = _req(f"{root}/slots", "GET", None, 3.0)
-        if st2 == 200 and isinstance(slots, list) and slots:
-            tps = _find_tps(slots)
+        st, j = _req(f"{root}/metrics", "GET", None, 4.0)
+        if st == 200:
+            tps = _find_tps(j)
     return {"tps": tps, "model": h.get("model"), "loaded": h.get("loaded"), "health": h}
 
 
