@@ -146,8 +146,11 @@ def launch(client_mod, model_path=None, base="http://127.0.0.1:8080", port=DEFAU
     try:
         with _LAUNCH_LOCK:
             if port_open(port=port):
-                h = client_mod.health(base, 1.0)
-                if h is not None:
+                # Something holds the port: wait briefly for /health before
+                # deciding it isn't Basalt — a server mid-start would
+                # otherwise get a duplicate spawn on the same port.
+                ok, _h = wait_health(client_mod, base, 3.0, port=port)
+                if ok:
                     return True, None, "already up"
             d, exe = find_engine()
             if exe is None:

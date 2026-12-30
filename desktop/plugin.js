@@ -331,7 +331,12 @@ function BasaltChip({ ctx }) {
     ].filter(Boolean))
     const p = picked.toLowerCase()
     const isBasalt = [...known].some((id) => id && (p === id || p.endsWith('/' + id) || p.includes(id)))
-    if (!isBasalt) return
+    if (!isBasalt) {
+      // Switching away re-arms the auto-load: picking the same Basalt model
+      // again later must load (and open the web UI) once more.
+      autoLoadRef.current = ''
+      return
+    }
     if (d.autostart === false) return
     const resident = (d.loaded || []).map((s) => String(s).toLowerCase())
     if (resident.some((s) => s && (s === p || p.endsWith('/' + s) || s.includes(p)))) return

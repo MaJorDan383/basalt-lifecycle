@@ -3,7 +3,8 @@
 The desktop chip (desktop/plugin.js) talks only to these routes via ctx.rest.
 Stdlib-only control of the local Basalt-RTX40 CUDA server through its native
 HTTP control plane. Sibling modules basalt_client.py / basalt_launch.py are
-loaded fresh by path (the dashboard host may not import the plugin package).
+loaded by path and cached in sys.modules (the dashboard host may not import
+the plugin package).
 """
 from __future__ import annotations
 
@@ -218,7 +219,10 @@ def _engine_config_summary(c, up=None):
                     ts = pr.get("total_slots")
                     if isinstance(ts, (int, float)):
                         out["live_slots"] = int(ts)
-                        if out["slots"] != int(ts):
+                        # Only flag a restart when a config entry exists to
+                        # compare against — the default of 1 (no config) must
+                        # not imply a pending restart.
+                        if isinstance(entry, dict) and out["slots"] != int(ts):
                             out["restart_required"] = True
                 except Exception:  # noqa: BLE001
                     pass
@@ -484,7 +488,15 @@ def status():
     engine_loading = bool(h.get("loading"))
     loaded_id = str(h.get("model") or "").strip()
     if up and engine_loaded:
-        loaded = [loaded_id] if loaded_id else list(ids)
+        # health.model is the authoritative resident id; only fall back to
+        # the catalog when it is the sole entry (never mark every catalog
+        # id resident just because health omitted the name).
+        if loaded_id:
+            loaded = [loaded_id]
+        elif len(ids) == 1:
+            loaded = list(ids)
+        else:
+            loaded = []
     else:
         loaded = []
     for entry in disk:
