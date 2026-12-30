@@ -231,8 +231,10 @@ def _engine_config_summary(c, up=None):
     return out
 
 
-def _do_restart(model: str = ""):
-    """Stop the server, start it again with the edited config, reload the model."""
+def _do_restart(model: str = "", was_loaded: bool = False):
+    """Stop the server, start it again with the edited config, and reload the
+    model only if it was resident before the restart. An unloaded model must
+    stay unloaded — config edits don't grab VRAM that wasn't in use."""
     c = client()
     ln = launcher()
     _set_busy(loading=True, phase="stopping", target=model, error="")
@@ -254,15 +256,22 @@ def _do_restart(model: str = ""):
         if not ok:
             raise RuntimeError(msg or "engine start failed")
         # launch() can return before /health answers (22s wait); wait for the
-        # server, then load + poll with retries until the model is resident.
-        # A single load fired before readiness was silently lost.
+        # server before deciding anything about the model.
         deadline = time.time() + 30
         while time.time() < deadline and not c.is_up(_BASE):
             time.sleep(0.5)
         if not c.is_up(_BASE):
             raise RuntimeError("Basalt did not answer /health after restart")
+        if not was_loaded:
+            # The model wasn't resident before this restart: leave it asleep.
+            # No /v1/load, no 300s wait — config only takes effect on start.
+            _set_busy(loading=True, phase="idle", target="", error="")
+            c.write_runtime(_PLUGIN_DIR, {"last_restart_at": time.time()})
+            return
         if not model:
-            entry = _model_entry(_read_engine_config())
+            # _read_engine_config returns (cfg, path); _model_entry wants cfg.
+            cfg, _p = _read_engine_config()
+            entry = _model_entry(cfg)
             if isinstance(entry, dict):
                 model = str(entry.get("alias") or "").strip()
         _set_busy(loading=True, phase="loading", target=model, error="")
@@ -611,13 +620,20 @@ def set_engine_config(body: dict = None):
     if not _claim_worker():
         return {"ok": True, "changed": True, "restart": False, "saved_only": True,
                 "message": "saved; applies at next restart"}
+    # Capture residency BEFORE the shutdown: health.loaded is the authoritative
+    # VRAM signal. An unloaded model must stay unloaded after the restart.
+    was_loaded = False
     model_name = ""
     try:
         h = c.health(_BASE) or {}
+        was_loaded = bool(h.get("loaded"))
         model_name = str(h.get("model") or "")
     except Exception:  # noqa: BLE001
-        model_name = ""
-    _spawn_worker(lambda: _do_restart(model_name), "basalt-restart")
+        pass
+    _spawn_worker(
+        lambda: _do_restart(model_name, was_loaded=was_loaded),
+        "basalt-restart",
+    )
     return {"ok": True, "changed": True, "restart": True}
 
 
