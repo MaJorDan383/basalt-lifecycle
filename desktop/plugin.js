@@ -72,27 +72,31 @@ function label(state) {
 function BasaltFrame({ ctx }) {
   // First-party trusted loopback page that calls its own /v1 + /api, so the frame
   // needs same-origin (unlike an untrusted postMessage bridge). Loopback-only, no key.
-  return jsx('div', { style: { width: '100%', height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 } }, [
-    jsx(SandboxedFrame, {
-      key: 'basalt-webui',
-      src: BASALT_URL,
-      title: 'Basalt',
-      sandbox: 'allow-scripts allow-same-origin allow-forms allow-downloads',
-      style: { flex: 1, width: '100%', border: 'none', display: 'block', background: 'transparent' }
-    }),
-    jsx('div', {
-      key: 'bar',
-      style: { display: 'flex', alignItems: 'center', gap: 12, padding: '6px 10px', borderTop: '1px solid rgba(127,127,127,0.25)', fontSize: 12 }
-    }, [
-      jsx('span', { key: 'u', style: { opacity: 0.65 }, children: BASALT_URL }),
-      jsx('button', {
-        key: 'open', type: 'button',
-        style: { background: 'transparent', border: 'none', color: 'inherit', font: 'inherit', fontSize: 12, cursor: 'pointer', textDecoration: 'underline', padding: 0 },
-        onClick: () => { try { ctx.os && ctx.os.openExternal && ctx.os.openExternal(BASALT_URL) } catch { /* noop */ } },
-        children: 'Open in browser ↗'
+  return jsx('div', {
+    style: { width: '100%', height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 },
+    children: [
+      jsx(SandboxedFrame, {
+        key: 'basalt-webui',
+        src: BASALT_URL,
+        title: 'Basalt',
+        sandbox: 'allow-scripts allow-same-origin allow-forms allow-downloads',
+        style: { flex: 1, width: '100%', border: 'none', display: 'block', background: 'transparent' }
+      }),
+      jsx('div', {
+        key: 'bar',
+        style: { display: 'flex', alignItems: 'center', gap: 12, padding: '6px 10px', borderTop: '1px solid rgba(127,127,127,0.25)', fontSize: 12 },
+        children: [
+          jsx('span', { key: 'u', style: { opacity: 0.65 }, children: BASALT_URL }),
+          jsx('button', {
+            key: 'open', type: 'button',
+            style: { background: 'transparent', border: 'none', color: 'inherit', font: 'inherit', fontSize: 12, cursor: 'pointer', textDecoration: 'underline', padding: 0 },
+            onClick: () => { try { ctx.os && ctx.os.openExternal && ctx.os.openExternal(BASALT_URL) } catch { /* noop */ } },
+            children: 'Open in browser ↗'
+          })
+        ]
       })
-    ])
-  ])
+    ]
+  })
 }
 
 function SelectRow({ icon, label, value, options, onChange, disabled, title }) {
@@ -112,13 +116,19 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title }) {
     },
     onPointerDown: (e) => { e.stopPropagation() },
     children: [
-      jsx('div', { key: 'hd', style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 } }, [
-        jsx(Codicon, { key: 'ic', name: icon, className: 'shrink-0 text-xs' }),
-        jsx('span', { key: 'lb', style: { flex: 1, opacity: 0.85 }, children: label }),
-        jsx('span', { key: 'cur', style: { fontSize: 12, opacity: 0.7 }, children: cur })
-      ]),
-      jsx('div', { key: 'pills', style: { display: 'flex', flexWrap: 'wrap', gap: 4, paddingLeft: 22 } },
-        options.map((o) => {
+      jsx('div', {
+        key: 'hd',
+        style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 },
+        children: [
+          jsx(Codicon, { key: 'ic', name: icon, className: 'shrink-0 text-xs' }),
+          jsx('span', { key: 'lb', style: { flex: 1, opacity: 0.85 }, children: label }),
+          jsx('span', { key: 'cur', style: { fontSize: 12, opacity: 0.7 }, children: cur })
+        ]
+      }),
+      jsx('div', {
+        key: 'pills',
+        style: { display: 'flex', flexWrap: 'wrap', gap: 4, paddingLeft: 22 },
+        children: options.map((o) => {
           const on = String(o.value) === cur
           return jsx('button', {
             key: String(o.value),
@@ -135,7 +145,7 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title }) {
             children: o.label
           })
         })
-      )
+      })
     ]
   })
 }
