@@ -72,10 +72,10 @@ def port_open(host="127.0.0.1", port=DEFAULT_PORT, timeout=0.6):
         return False
 
 
-def wait_health(client_mod, base, deadline=22.0):
+def wait_health(client_mod, base, deadline=22.0, port=DEFAULT_PORT):
     end = time.monotonic() + deadline
     while time.monotonic() < end:
-        if port_open():
+        if port_open(port=port):
             h = client_mod.health(base, 1.0)
             if h is not None:
                 return True, h
@@ -86,7 +86,7 @@ def wait_health(client_mod, base, deadline=22.0):
 def launch(client_mod, model_path=None, base="http://127.0.0.1:8080", port=DEFAULT_PORT):
     """Start basalt serve. Returns (ok, pid, message). Never raises."""
     try:
-        if port_open():
+        if port_open(port=port):
             h = client_mod.health(base, 1.0)
             if h is not None:
                 return True, None, "already up"
@@ -112,7 +112,7 @@ def launch(client_mod, model_path=None, base="http://127.0.0.1:8080", port=DEFAU
         )
     except Exception as e:  # noqa: BLE001 - launcher must never break a turn
         return False, None, f"spawn failed: {e}"
-    ok, _h = wait_health(client_mod, base, 22.0)
+    ok, _h = wait_health(client_mod, base, 22.0, port=port)
     if ok:
         return True, p.pid, "started"
     return True, p.pid, "spawned; model still loading behind /health (see serve log)"
