@@ -178,22 +178,40 @@ def status():
         disk = c.scan_models(mdir) if mdir else []
     except Exception:  # noqa: BLE001
         disk = []
+    # Basalt's /v1/models is a PRESET CATALOG: it lists the configured model even
+    # while the engine is stopped/asleep/unloaded (status.value="unloaded"). The
+    # health `loaded`/`loading` booleans are the only authoritative VRAM-residency
+    # signal; catalog ids must never be treated as loaded, and a loose substring
+    # match against them must not mark a pack resident while idle.
+    engine_loaded = bool(h.get("loaded"))
+    engine_loading = bool(h.get("loading"))
+    loaded_id = str(h.get("model") or "").strip()
     idset = {str(x).lower() for x in ids}
-    stem_to_id = {Path(x).stem.lower(): x for x in ids}
+    if up and engine_loaded:
+        loaded = [loaded_id] if loaded_id else list(ids)
+    else:
+        loaded = []
     for entry in disk:
         stem = entry["id"].lower()
-        entry["resident"] = (
-            stem in idset
-            or any(s and (s == stem or s.endswith("/" + stem) or stem in s or s in stem) for s in idset)
-            or (up and bool(h.get("loaded")) and len(disk) == 1)
-        )
-    loaded = [h.get("model")] if up and h.get("loaded") and h.get("model") else list(ids)
+        if not (up and engine_loaded):
+            entry["resident"] = False
+            continue
+        # Weights are resident. This server runs a single pack/alias ("glimmer"),
+        # so the sole on-disk model is the active one; for a multi-pack folder,
+        # fall back to a family substring match against the authoritative id.
+        if len(disk) == 1 or not loaded_id:
+            entry["resident"] = True
+        else:
+            lid = loaded_id.lower()
+            entry["resident"] = bool(stem in lid or lid in stem)
     return {
         "ok": True,
         "server_up": up,
         "base_url": _BASE,
         "loaded": loaded,
-        "model": loaded[0] if loaded else (h.get("model") or ""),
+        "model": loaded[0] if loaded else "",
+        "configured_model_id": (h.get("model") or "") if up else "",
+        "engine_loading": engine_loading,
         "models": disk,
         "served_ids": ids,
         "tps": tps,
