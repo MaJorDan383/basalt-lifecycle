@@ -78,6 +78,8 @@ def _busy_snapshot():
 _ENGINE_CONFIG_NAME = "basalt_config.json"
 _CONTEXT_OPTIONS = [65536, 131072, 262144, 524288, 1048576]
 _KV_ORDER = ["int8", "nvfp4", "fp8", "fp16"]
+_SLOT_OPTIONS = [1, 2, 4, 8]                      # config "max-running"; engine allows 1..64
+_VISION_OPTIONS = ["dynamic", "off", "cpu"]      # --vision modes (GPU-number modes omitted)
 
 
 def _engine_config_path():
@@ -121,21 +123,31 @@ def _engine_config_summary(c, up=None):
         "path": str(p) if p else "",
         "kv": "",
         "max_context": None,
+        "slots": 1,
+        "slot_options": list(_SLOT_OPTIONS),
+        "vision": "",
+        "vision_options": list(_VISION_OPTIONS),
         "kv_supported": [],
         "kv_choices": [],
         "kv_default": "",
         "context_options": list(_CONTEXT_OPTIONS),
         "live_kv": "",
         "live_max_context": None,
+        "live_slots": None,
         "restart_required": False,
     }
     entry = _model_entry(cfg)
     if isinstance(entry, dict):
         out["kv"] = str(entry.get("kv") or "").lower()
+        out["vision"] = str(entry.get("vision") or "").lower()
         try:
             out["max_context"] = int(entry.get("max-context"))
         except Exception:  # noqa: BLE001
             out["max_context"] = None
+        try:
+            out["slots"] = int(entry.get("max-running") or 1)
+        except Exception:  # noqa: BLE001
+            out["slots"] = 1
     try:
         if up:
             info = c.models_info(_BASE)
@@ -155,6 +167,15 @@ def _engine_config_summary(c, up=None):
                     out["restart_required"] = True
                 if out["max_context"] and isinstance(ctx, (int, float)) and int(ctx) != out["max_context"]:
                     out["restart_required"] = True
+                try:
+                    pr = c.props(_BASE)
+                    ts = pr.get("total_slots")
+                    if isinstance(ts, (int, float)):
+                        out["live_slots"] = int(ts)
+                        if out["slots"] != int(ts):
+                            out["restart_required"] = True
+                except Exception:  # noqa: BLE001
+                    pass
     except Exception:  # noqa: BLE001
         pass
     if not out["kv_supported"]:
@@ -432,6 +453,8 @@ def set_engine_config(body: dict = None):
     summary = _engine_config_summary(c)
     kv = body.get("kv")
     max_ctx = body.get("max_context")
+    slots = body.get("slots")
+    vision = body.get("vision")
     if kv is not None:
         kv = str(kv).strip().lower()
         allowed = summary.get("kv_supported") or []
@@ -445,6 +468,17 @@ def set_engine_config(body: dict = None):
             return {"ok": False, "error": "max_context must be an integer"}
         if not (1024 <= max_ctx <= 1048576):
             return {"ok": False, "error": "max_context must be 1024..1048576"}
+    if slots is not None:
+        try:
+            slots = int(slots)
+        except Exception:  # noqa: BLE001
+            return {"ok": False, "error": "slots must be an integer"}
+        if slots not in _SLOT_OPTIONS:
+            return {"ok": False, "error": f"slots must be one of {', '.join(str(x) for x in _SLOT_OPTIONS)}"}
+    if vision is not None:
+        vision = str(vision).strip().lower()
+        if vision not in _VISION_OPTIONS:
+            return {"ok": False, "error": f"vision must be one of {', '.join(_VISION_OPTIONS)}"}
     cfg, path = _read_engine_config()
     entry = _model_entry(cfg)
     if not isinstance(entry, dict) or not path:
@@ -455,6 +489,12 @@ def set_engine_config(body: dict = None):
         changed = True
     if max_ctx is not None and entry.get("max-context") != max_ctx:
         entry["max-context"] = max_ctx
+        changed = True
+    if slots is not None and int(entry.get("max-running") or 1) != slots:
+        entry["max-running"] = slots
+        changed = True
+    if vision is not None and str(entry.get("vision") or "").lower() != vision:
+        entry["vision"] = vision
         changed = True
     if not changed:
         return {"ok": True, "changed": False, "restart": False, "engine_config": summary}

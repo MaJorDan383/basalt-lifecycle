@@ -95,6 +95,12 @@ def shutdown(base=DEFAULT_BASE):
     return _req(f"{api_root(base)}/shutdown", "POST", None, 20.0)
 
 
+def props(base=DEFAULT_BASE):
+    """Server /props payload (total_slots, n_ctx) or {}."""
+    st, j = _req(f"{api_root(base)}/props", "GET", None, 5.0)
+    return j if st == 200 and isinstance(j, dict) else {}
+
+
 def _find_tps(obj):
     """Recursively pull the largest plausible decode t/s from /metrics or /slots."""
     best = None

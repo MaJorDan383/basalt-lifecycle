@@ -4,7 +4,7 @@
  * Status-bar chip for the local Basalt CUDA server (OpenAI-compatible,
  * http://127.0.0.1:8080). Menu: every found *.basalt pack with a per-row
  * Load / Unload action, a chip-adjustable idle auto-sleep setting, and
- * engine config (KV cache precision + max context) that writes
+ * engine config (KV cache precision, max context, slots, vision) that writes
  * basalt_config.json and restarts the server.
  *
  * Picker auto-load: selecting a Basalt model in the Hermes model picker starts
@@ -137,6 +137,12 @@ function BasaltChip({ ctx }) {
   const ctxOpts = (ec.context_options && ec.context_options.length) ? ec.context_options : [65536, 131072, 262144, 524288, 1048576]
   const ctxNow = Number(ec.max_context) || 0
   const nextCtx = (() => { const i = ctxOpts.indexOf(ctxNow); return ctxOpts[(i + 1) % ctxOpts.length] })()
+  const slotOpts = (ec.slot_options && ec.slot_options.length) ? ec.slot_options : [1, 2, 4, 8]
+  const slotsNow = Number(ec.slots) || 1
+  const nextSlots = (() => { const i = slotOpts.indexOf(slotsNow); return slotOpts[(i + 1) % slotOpts.length] })()
+  const visionOpts = (ec.vision_options && ec.vision_options.length) ? ec.vision_options : ['dynamic', 'off', 'cpu']
+  const visionNow = String(ec.vision || '').toLowerCase()
+  const nextVision = (() => { const i = visionOpts.indexOf(visionNow); return visionOpts[(i + 1) % visionOpts.length] })()
 
   useEffect(() => {
     setNotice('')
@@ -221,6 +227,14 @@ function BasaltChip({ ctx }) {
   const cycleCtx = () => {
     if (loadInFlight || busy || configBusy) return
     setEngineConfig({ max_context: nextCtx })
+  }
+  const cycleSlots = () => {
+    if (loadInFlight || busy || configBusy) return
+    setEngineConfig({ slots: nextSlots })
+  }
+  const cycleVision = () => {
+    if (loadInFlight || busy || configBusy) return
+    setEngineConfig({ vision: nextVision })
   }
 
   // Hermes model-picker auto-load: a Basalt pick becomes a Load + sidebar open.
@@ -322,6 +336,24 @@ function BasaltChip({ ctx }) {
             children: [
               jsx(Codicon, { name: 'dashboard', className: 'mr-2 text-xs' }),
               `Context: ${fmtCtx(ctxNow)}  (click → ${fmtCtx(nextCtx)})`
+            ]
+          }),
+          jsx(DropdownMenuItem, {
+            onSelect: cycleSlots,
+            disabled: loadInFlight || busy || configBusy,
+            title: 'Parallel request slots (config max-running). Changing writes basalt_config.json and restarts Basalt.',
+            children: [
+              jsx(Codicon, { name: 'layers', className: 'mr-2 text-xs' }),
+              `Slots: ${slotsNow}  (click → ${nextSlots})`
+            ]
+          }),
+          jsx(DropdownMenuItem, {
+            onSelect: cycleVision,
+            disabled: loadInFlight || busy || configBusy,
+            title: 'Vision tower mode: dynamic stages it in pinned host RAM (0 GiB idle VRAM), off disables images, cpu runs it on CPU. Changing writes basalt_config.json and restarts Basalt.',
+            children: [
+              jsx(Codicon, { name: 'eye', className: 'mr-2 text-xs' }),
+              `Vision: ${visionNow || '?'}  (click → ${nextVision})`
             ]
           }),
           ec.restart_required ? jsx('div', { className: NOTE, children: 'Config file differs from the running server — restart to apply.' }) : null,
