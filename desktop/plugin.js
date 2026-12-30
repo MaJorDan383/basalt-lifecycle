@@ -3,7 +3,9 @@
  *
  * Status-bar chip for the local Basalt CUDA server (OpenAI-compatible,
  * http://127.0.0.1:8080). Menu: every found *.basalt pack with a per-row
- * Load / Unload action, and a chip-adjustable idle auto-sleep setting.
+ * Load / Unload action, a chip-adjustable idle auto-sleep setting, and
+ * engine config (KV cache precision + max context) that writes
+ * basalt_config.json and restarts the server.
  *
  * Picker auto-load: selecting a Basalt model in the Hermes model picker starts
  * the engine (POST /load) and opens the Basalt web UI in the Hermes sidebar
@@ -46,6 +48,14 @@ function family(id) {
   if (/deepseek/i.test(t)) return 'DeepSeek'
   if (/inkling/i.test(t)) return 'Inkling'
   return shortModel(t).slice(0, 8)
+}
+
+function fmtCtx(n) {
+  const v = Number(n) || 0
+  if (!v) return '?'
+  if (v >= 1048576) return `${Math.round(v / 1048576)}M`
+  if (v >= 1024) return `${Math.round(v / 1024)}K`
+  return String(v)
 }
 
 function label(state) {
@@ -95,6 +105,7 @@ function BasaltChip({ ctx }) {
   const pickedModel = useValue(host.state.model)
   const [busyUnload, setBusyUnload] = useState(false)
   const [busyLoad, setBusyLoad] = useState(false)
+  const [configBusy, setConfigBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const timerRef = useRef(null)
   const aliveRef = useRef(true)
@@ -118,6 +129,14 @@ function BasaltChip({ ctx }) {
   const wantModel = state.default_model || state.model || ''
   const idleMin = typeof state.idle_minutes === 'number' ? state.idle_minutes : 15
   const autostart = state.autostart !== false
+
+  const ec = state.engine_config || {}
+  const kvChoices = (ec.kv_choices && ec.kv_choices.length) ? ec.kv_choices : ['int8', 'nvfp4', 'fp8', 'fp16']
+  const kvNow = String(ec.kv || ec.live_kv || '').toLowerCase()
+  const nextKv = (() => { const i = kvChoices.indexOf(kvNow); return kvChoices[(i + 1) % kvChoices.length] })()
+  const ctxOpts = (ec.context_options && ec.context_options.length) ? ec.context_options : [65536, 131072, 262144, 524288, 1048576]
+  const ctxNow = Number(ec.max_context) || 0
+  const nextCtx = (() => { const i = ctxOpts.indexOf(ctxNow); return ctxOpts[(i + 1) % ctxOpts.length] })()
 
   useEffect(() => {
     setNotice('')
@@ -181,6 +200,29 @@ function BasaltChip({ ctx }) {
   const idleLabel = idleMin > 0 ? `${idleMin} min` : 'off'
   const nextIdle = (() => { const i = IDLE_PRESETS.indexOf(idleMin); const n = IDLE_PRESETS[(i + 1) % IDLE_PRESETS.length]; return n > 0 ? `${n} min` : 'off' })()
 
+  const setEngineConfig = (patch) => {
+    if (typeof ctx.rest !== 'function') return
+    setConfigBusy(true); setNotice('')
+    ctx.rest('/config', { method: 'POST', body: patch, timeoutMs: 30000 })
+      .then((r) => {
+        if (!aliveRef.current) return
+        setConfigBusy(false)
+        if (r && r.ok === false) { setNotice(r.error || 'config failed'); status.refetch(); return }
+        if (r && r.saved_only) setNotice(r.message || 'Saved — applies at next restart')
+        refetchSoon()
+      })
+      .catch((e) => { if (aliveRef.current) { setConfigBusy(false); setNotice((e && e.message) || 'config failed'); status.refetch() } })
+  }
+
+  const cycleKv = () => {
+    if (loadInFlight || busy || configBusy) return
+    setEngineConfig({ kv: nextKv })
+  }
+  const cycleCtx = () => {
+    if (loadInFlight || busy || configBusy) return
+    setEngineConfig({ max_context: nextCtx })
+  }
+
   // Hermes model-picker auto-load: a Basalt pick becomes a Load + sidebar open.
   useEffect(() => {
     const picked = String(pickedModel || '').trim()
@@ -210,6 +252,9 @@ function BasaltChip({ ctx }) {
   const progressNote = loadInFlight
     ? (phase === 'loading' ? `Loading ${shortModel(serverBusy.target || wantModel)}…`
       : phase === 'unloading' ? 'Freeing VRAM…'
+      : phase === 'stopping' ? 'Stopping Basalt…'
+      : phase === 'starting' ? 'Starting Basalt…'
+      : phase === 'restarting' ? 'Restarting Basalt…'
       : 'Starting Basalt…')
     : null
 
@@ -223,7 +268,7 @@ function BasaltChip({ ctx }) {
           className: cn('hermes-basalt-chip inline-flex h-full items-center gap-1 px-1.5 text-[0.6875rem] text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover) hover:text-foreground',
             up && resident && 'hermes-basalt-chip-hot', !up && 'hermes-basalt-chip-off'),
           children: [
-            jsx(Codicon, { name: busy || loadInFlight ? 'sync' : up ? 'server-process' : 'server', spinning: Boolean(busy || loadInFlight), className: 'hermes-basalt-chip-icon' }),
+            jsx(Codicon, { name: busy || loadInFlight || configBusy ? 'sync' : up ? 'server-process' : 'server', spinning: Boolean(busy || loadInFlight || configBusy), className: 'hermes-basalt-chip-icon' }),
             jsx('span', { className: 'hermes-basalt-chip-label', children: label(state) })
           ]
         })
@@ -259,6 +304,27 @@ function BasaltChip({ ctx }) {
               `Idle unload: ${idleLabel}  (click → ${nextIdle})`
             ]
           }),
+          jsx(DropdownMenuSeparator, {}),
+          jsx('div', { className: MENU_LABEL, children: 'Engine (restart applies)' }),
+          jsx(DropdownMenuItem, {
+            onSelect: cycleKv,
+            disabled: loadInFlight || busy || configBusy,
+            title: 'KV cache precision for the model. Changing writes basalt_config.json and restarts Basalt.',
+            children: [
+              jsx(Codicon, { name: 'database', className: 'mr-2 text-xs' }),
+              `KV cache: ${kvNow || '?'}  (click → ${nextKv})`
+            ]
+          }),
+          jsx(DropdownMenuItem, {
+            onSelect: cycleCtx,
+            disabled: loadInFlight || busy || configBusy,
+            title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.',
+            children: [
+              jsx(Codicon, { name: 'dashboard', className: 'mr-2 text-xs' }),
+              `Context: ${fmtCtx(ctxNow)}  (click → ${fmtCtx(nextCtx)})`
+            ]
+          }),
+          ec.restart_required ? jsx('div', { className: NOTE, children: 'Config file differs from the running server — restart to apply.' }) : null,
           progressNote ? jsx('div', { className: NOTE, children: progressNote }) : null,
           notice ? jsx('div', { className: NOTE, children: notice }) : null,
           !notice && serverBusy.phase === 'error' && serverBusy.error ? jsx('div', { className: NOTE, children: serverBusy.error }) : null

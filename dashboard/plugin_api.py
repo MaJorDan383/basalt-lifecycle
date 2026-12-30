@@ -8,6 +8,8 @@ loaded fresh by path (the dashboard host may not import the plugin package).
 from __future__ import annotations
 
 import importlib.util
+import json
+import os
 import sys
 import threading
 import time
@@ -66,6 +68,144 @@ def _set_busy(**fields):
 def _busy_snapshot():
     with _BUSY_LOCK:
         return dict(_BUSY)
+
+
+# ── engine config (kv / max-context) — written to basalt_config.json ──
+# Basalt reads its config only at server start ("when it takes effect: at the
+# server's next start"), and /v1/load takes only a model name. So the chip edits
+# basalt_config.json and restarts the server for kv / context changes.
+
+_ENGINE_CONFIG_NAME = "basalt_config.json"
+_CONTEXT_OPTIONS = [65536, 131072, 262144, 524288, 1048576]
+_KV_ORDER = ["int8", "nvfp4", "fp8", "fp16"]
+
+
+def _engine_config_path():
+    try:
+        d, _exe = launcher().find_engine()
+        if d:
+            return Path(d) / _ENGINE_CONFIG_NAME
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _read_engine_config():
+    p = _engine_config_path()
+    if not p or not p.is_file():
+        return None, p
+    try:
+        return json.loads(p.read_text(encoding="utf-8")), p
+    except Exception:  # noqa: BLE001
+        return None, p
+
+
+def _model_entry(cfg):
+    models = cfg.get("models") if isinstance(cfg, dict) else None
+    if isinstance(models, list):
+        for m in models:
+            if isinstance(m, dict):
+                return m
+    return None
+
+
+def _engine_config_summary(c, up=None):
+    """Current kv / max-context (config file) + what the live model supports."""
+    if up is None:
+        try:
+            up = c.is_up(_BASE)
+        except Exception:  # noqa: BLE001
+            up = False
+    cfg, p = _read_engine_config()
+    out = {
+        "path": str(p) if p else "",
+        "kv": "",
+        "max_context": None,
+        "kv_supported": [],
+        "kv_choices": [],
+        "kv_default": "",
+        "context_options": list(_CONTEXT_OPTIONS),
+        "live_kv": "",
+        "live_max_context": None,
+        "restart_required": False,
+    }
+    entry = _model_entry(cfg)
+    if isinstance(entry, dict):
+        out["kv"] = str(entry.get("kv") or "").lower()
+        try:
+            out["max_context"] = int(entry.get("max-context"))
+        except Exception:  # noqa: BLE001
+            out["max_context"] = None
+    try:
+        if up:
+            info = c.models_info(_BASE)
+            m = info[0] if info else None
+            if isinstance(m, dict):
+                kvi = m.get("kv") if isinstance(m.get("kv"), dict) else {}
+                sup = [str(x).lower() for x in (kvi.get("supported") or []) if str(x).strip()]
+                out["kv_supported"] = sup
+                out["kv_default"] = str(kvi.get("default") or "").lower()
+                ctx = m.get("context_length")
+                if isinstance(ctx, (int, float)):
+                    out["live_max_context"] = int(ctx)
+                bas = m.get("basalt") if isinstance(m.get("basalt"), dict) else {}
+                live_kv = str(bas.get("kv") or "").lower()
+                out["live_kv"] = live_kv
+                if out["kv"] and live_kv and out["kv"] != live_kv:
+                    out["restart_required"] = True
+                if out["max_context"] and isinstance(ctx, (int, float)) and int(ctx) != out["max_context"]:
+                    out["restart_required"] = True
+    except Exception:  # noqa: BLE001
+        pass
+    if not out["kv_supported"]:
+        out["kv_supported"] = ["fp16", "fp8", "int8", "nvfp4"]
+    # chooser order: int8 <-> nvfp4 first, then the rest of what the model supports
+    sup = out["kv_supported"]
+    ordered = [k for k in _KV_ORDER if k in sup]
+    ordered += [k for k in sup if k not in ordered]
+    out["kv_choices"] = ordered
+    return out
+
+
+def _do_restart(model: str = ""):
+    """Stop the server, start it again with the edited config, reload the model."""
+    c = client()
+    ln = launcher()
+    _set_busy(loading=True, phase="stopping", target=model, error="")
+    try:
+        if c.is_up(_BASE):
+            try:
+                c.shutdown(_BASE)
+            except Exception:  # noqa: BLE001
+                pass
+            deadline = time.time() + 30
+            while time.time() < deadline:
+                if not c.is_up(_BASE):
+                    break
+                time.sleep(0.5)
+            if c.is_up(_BASE):
+                raise RuntimeError("Basalt did not stop for the restart")
+        _set_busy(loading=True, phase="starting", target=model, error="")
+        ok, _pid, msg = ln.launch(c, model_path=None, base=_BASE)
+        if not ok:
+            raise RuntimeError(msg or "engine start failed")
+        _set_busy(loading=True, phase="loading", target=model, error="")
+        try:
+            if model:
+                c.load_model(_BASE, model)
+        except Exception:  # noqa: BLE001
+            pass
+        deadline = time.time() + 240
+        while time.time() < deadline:
+            h = c.health(_BASE) or {}
+            if h.get("loaded"):
+                break
+            time.sleep(2)
+        c.write_runtime(_PLUGIN_DIR, {"last_restart_at": time.time()})
+    except Exception as e:  # noqa: BLE001
+        _set_busy(error=str(e)[:300], phase="error")
+    finally:
+        _set_busy(loading=False, phase="", target="")
 
 
 # ── background workers (Basalt loads/unloads take seconds-to-minutes) ──
@@ -223,6 +363,7 @@ def status():
         "idle_minutes": s.get("idle_minutes", 15),
         "can_unload": up and bool(loaded),
         "health": {k: h.get(k) for k in ("loaded", "loading", "percent", "message", "images", "max_context")},
+        "engine_config": _engine_config_summary(c, up),
     }
 
 
@@ -270,6 +411,84 @@ def settings(body: dict = None):
              if k in ("autostart", "unload_on_switch", "idle_minutes", "sync_models", "default_model")}
     s = client.save_settings(_PLUGIN_DIR, patch)
     return {"ok": True, "settings": s}
+
+
+@router.get("/config")
+def get_engine_config():
+    return {"ok": True, "engine_config": _engine_config_summary(client())}
+
+
+@router.post("/config")
+def set_engine_config(body: dict = None):
+    """Set kv / max-context in basalt_config.json, then restart the server.
+
+    Basalt reads its config only at start, so a change takes effect by stopping
+    the server and starting it again with the edited file (and reloading the
+    previously loaded model). A write that doesn't change anything is a no-op.
+    """
+    global _WORKER_IN_FLIGHT
+    body = body or {}
+    c = client()
+    summary = _engine_config_summary(c)
+    kv = body.get("kv")
+    max_ctx = body.get("max_context")
+    if kv is not None:
+        kv = str(kv).strip().lower()
+        allowed = summary.get("kv_supported") or []
+        if kv not in allowed:
+            return {"ok": False,
+                    "error": f"kv '{kv}' not supported (supported: {', '.join(allowed)})"}
+    if max_ctx is not None:
+        try:
+            max_ctx = int(max_ctx)
+        except Exception:  # noqa: BLE001
+            return {"ok": False, "error": "max_context must be an integer"}
+        if not (1024 <= max_ctx <= 1048576):
+            return {"ok": False, "error": "max_context must be 1024..1048576"}
+    cfg, path = _read_engine_config()
+    entry = _model_entry(cfg)
+    if not isinstance(entry, dict) or not path:
+        return {"ok": False, "error": "basalt_config.json not found beside basalt.exe"}
+    changed = False
+    if kv is not None and str(entry.get("kv") or "").lower() != kv:
+        entry["kv"] = kv
+        changed = True
+    if max_ctx is not None and entry.get("max-context") != max_ctx:
+        entry["max-context"] = max_ctx
+        changed = True
+    if not changed:
+        return {"ok": True, "changed": False, "restart": False, "engine_config": summary}
+    try:
+        try:
+            prev = path.with_name(path.stem + ".prev.json")
+            prev.write_bytes(path.read_bytes())
+        except Exception:  # noqa: BLE001
+            pass
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"could not write config: {e}"}
+    if _BUSY.get("loading") or _WORKER_IN_FLIGHT:
+        return {"ok": True, "changed": True, "restart": False, "saved_only": True,
+                "message": "saved; applies at next restart"}
+    model_name = ""
+    try:
+        h = c.health(_BASE) or {}
+        model_name = str(h.get("model") or "")
+    except Exception:  # noqa: BLE001
+        model_name = ""
+    _WORKER_IN_FLIGHT = True
+
+    def _run():
+        global _WORKER_IN_FLIGHT
+        try:
+            _do_restart(model_name)
+        finally:
+            _WORKER_IN_FLIGHT = False
+
+    threading.Thread(target=_run, name="basalt-restart", daemon=True).start()
+    return {"ok": True, "changed": True, "restart": True}
 
 
 # ── picker selection watch (state.db) — proven Unsloth pattern ──────────────

@@ -80,6 +80,21 @@ def list_models(base=DEFAULT_BASE):
     return out
 
 
+def models_info(base=DEFAULT_BASE):
+    """Full /v1/models model objects (includes kv.supported, context_length)."""
+    st, j = _req(f"{api_root(base)}/v1/models", "GET", None, 5.0)
+    if st == 200 and isinstance(j, dict):
+        data = j.get("data")
+        if isinstance(data, list):
+            return [m for m in data if isinstance(m, dict)]
+    return []
+
+
+def shutdown(base=DEFAULT_BASE):
+    """Stop the server gracefully (loopback; no API key needed)."""
+    return _req(f"{api_root(base)}/shutdown", "POST", None, 20.0)
+
+
 def _find_tps(obj):
     """Recursively pull the largest plausible decode t/s from /metrics or /slots."""
     best = None
