@@ -4,8 +4,9 @@
  * Status-bar chip for the local Basalt CUDA server (OpenAI-compatible,
  * http://127.0.0.1:8080). Menu: every found *.basalt pack with a per-row
  * Load / Unload action, selection-box controls for idle auto-sleep, and
- * engine config (KV cache precision — int8/nvfp4, max context, slots, vision)
- * that writes basalt_config.json and restarts the server.
+ * engine config (KV cache precision — int8/nvfp4, max context, slots)
+ * that writes basalt_config.json and restarts the server. Vision is left
+ * at the engine's dynamic default (no chip row).
  *
  * Picker auto-load: selecting a Basalt model in the Hermes model picker starts
  * the engine (POST /load) and opens the Basalt web UI in the Hermes sidebar
@@ -223,10 +224,6 @@ function BasaltChip({ ctx }) {
   const slotsNow = Number(ec.slots) || 1
   const slotOptions = slotOpts.map((n) => ({ value: String(n), label: String(n) }))
   const slotsDisplay = String(slotsNow)
-  const visionOpts = (ec.vision_options && ec.vision_options.length) ? ec.vision_options : ['dynamic', 'off']
-  const visionNow = String(ec.vision || '').toLowerCase()
-  const visionOptions = visionOpts.map((v) => ({ value: v, label: v }))
-  const visionDisplay = visionNow
   const idleOptions = IDLE_PRESETS.map((n) => ({ value: String(n), label: n > 0 ? `${n} min` : 'off' }))
   const idleDisplay = String(idleMin)
 
@@ -317,10 +314,6 @@ function BasaltChip({ ctx }) {
     const n = Number(v)
     if (loadInFlight || busy || configBusy || !Number.isFinite(n) || n === slotsNow) return
     setEngineConfig({ slots: n })
-  }
-  const pickVision = (v) => {
-    if (loadInFlight || busy || configBusy || !v || v === visionNow) return
-    setEngineConfig({ vision: v })
   }
 
   // Hermes model-picker auto-load: a Basalt pick becomes a Load + sidebar open.
@@ -441,16 +434,6 @@ function BasaltChip({ ctx }) {
             onChange: pickSlots,
             disabled: loadInFlight || busy || configBusy,
             title: 'Parallel request slots (config max-running). Changing writes basalt_config.json and restarts Basalt.'
-          }),
-          jsx(SelectRow, {
-            key: 'vision',
-            icon: 'eye',
-            label: 'Vision',
-            value: visionDisplay,
-            options: visionOptions,
-            onChange: pickVision,
-            disabled: loadInFlight || busy || configBusy,
-            title: 'Vision tower mode: dynamic stages it in pinned host RAM (0 GiB idle VRAM), off disables images. Changing writes basalt_config.json and restarts Basalt.'
           }),
           ec.restart_required ? jsx('div', { className: NOTE, children: 'Config file differs from the running server — restart to apply.' }) : null,
           progressNote ? jsx('div', { className: NOTE, children: progressNote }) : null,
