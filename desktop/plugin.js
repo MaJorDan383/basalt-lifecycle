@@ -194,21 +194,21 @@ function BasaltChip({ ctx }) {
     { value: 'nvfp4', label: 'nvfp4' }
   ]
   const kvNow = String(ec.kv || ec.live_kv || '').toLowerCase()
-  const kvDisplay = kvOptions.some((o) => o.value === kvNow) ? kvNow : 'int8'
+  const kvDisplay = kvNow
   const ctxOpts = (ec.context_options && ec.context_options.length) ? ec.context_options : [65536, 131072, 262144, 524288, 1048576]
   const ctxNow = Number(ec.max_context) || 0
   const ctxOptions = ctxOpts.map((n) => ({ value: String(n), label: fmtCtx(n) }))
-  const ctxDisplay = ctxOptions.some((o) => o.value === String(ctxNow)) ? String(ctxNow) : String(ctxOpts[0])
+  const ctxDisplay = String(ctxNow)
   const slotOpts = (ec.slot_options && ec.slot_options.length) ? ec.slot_options : [1, 2, 4, 8]
   const slotsNow = Number(ec.slots) || 1
   const slotOptions = slotOpts.map((n) => ({ value: String(n), label: String(n) }))
-  const slotsDisplay = slotOptions.some((o) => o.value === String(slotsNow)) ? String(slotsNow) : '1'
+  const slotsDisplay = String(slotsNow)
   const visionOpts = (ec.vision_options && ec.vision_options.length) ? ec.vision_options : ['dynamic', 'off', 'cpu']
   const visionNow = String(ec.vision || '').toLowerCase()
   const visionOptions = visionOpts.map((v) => ({ value: v, label: v }))
-  const visionDisplay = visionOptions.some((o) => o.value === visionNow) ? visionNow : 'dynamic'
+  const visionDisplay = visionNow
   const idleOptions = IDLE_PRESETS.map((n) => ({ value: String(n), label: n > 0 ? `${n} min` : 'off' }))
-  const idleDisplay = idleOptions.some((o) => o.value === String(idleMin)) ? String(idleMin) : '15'
+  const idleDisplay = String(idleMin)
 
   useEffect(() => {
     setNotice('')
