@@ -99,44 +99,56 @@ function BasaltFrame({ ctx }) {
   })
 }
 
-function SelectRow({ icon, label, value, options, onChange, disabled, title }) {
-  // Two-line row: header (icon + label + current value) and a wrapped row of
-  // pill buttons, one per option, active one highlighted. Plain <button>s
-  // (proven peripheral-vision pattern) — always pass children inside the
-  // props object, never as a bare third-array argument to jsx(), which the
+function SelectRow({ icon, label, value, options, onChange, disabled, title, paired }) {
+  // Two-line row: header (icon + label + current value) and pill buttons, one
+  // per option, active one highlighted. Plain <button>s (proven
+  // peripheral-vision pattern) — always pass children inside the props
+  // object, never as a bare third-array argument to jsx(), which the
   // packaged Electron app silently drops. Each pill stopPropagation +
   // preventDefault so the menu stays open while picking; onChange fires with
-  // the chosen value.
+  // the chosen value. `paired` (Context only) lays pills in fixed rows of
+  // two — first two on line one, the rest below, all sharing the same left
+  // indent; other rows use one wrapping flex line.
   const cur = String(value)
   const curOpt = options.find((o) => String(o.value) === cur)
   const curLabel = curOpt ? curOpt.label : cur
-  // Pills are laid out in fixed rows of two (64K/128K, then 256K/512K), not
-  // free-wrap, so multi-option rows align predictably. Every row shares the
-  // same left indent; rows stack with a 4px gap.
-  const PILL_PAIR = 2
-  const pillRows = []
-  for (let i = 0; i < options.length; i += PILL_PAIR) {
-    pillRows.push(jsx('div', {
-      key: `pills-${i / PILL_PAIR}`,
-      style: { display: 'flex', gap: 4, paddingLeft: 22, marginTop: i === 0 ? 0 : 4 },
-      children: options.slice(i, i + PILL_PAIR).map((o) => {
-        const on = String(o.value) === cur
-        return jsx('button', {
-          key: String(o.value),
-          type: 'button',
-          'aria-pressed': on,
-          onClick: (e) => { e.stopPropagation(); e.preventDefault(); if (!on) onChange(o.value) },
-          style: {
-            fontSize: 12, padding: '2px 8px', borderRadius: 6, cursor: 'pointer',
-            border: on ? '1px solid rgba(34,197,94,0.65)' : '1px solid rgba(127,127,127,0.45)',
-            background: on ? 'rgba(34,197,94,0.25)' : 'rgba(127,127,127,0.10)',
-            color: 'inherit', font: 'inherit',
-            fontWeight: on ? 600 : 400
-          },
-          children: o.label
-        })
+  const pill = (o) => {
+    const on = String(o.value) === cur
+    return jsx('button', {
+      key: String(o.value),
+      type: 'button',
+      'aria-pressed': on,
+      onClick: (e) => { e.stopPropagation(); e.preventDefault(); if (!on) onChange(o.value) },
+      style: {
+        fontSize: 12, padding: '2px 8px', borderRadius: 6, cursor: 'pointer',
+        border: on ? '1px solid rgba(34,197,94,0.65)' : '1px solid rgba(127,127,127,0.45)',
+        background: on ? 'rgba(34,197,94,0.25)' : 'rgba(127,127,127,0.10)',
+        color: 'inherit', font: 'inherit',
+        fontWeight: on ? 600 : 400
+      },
+      children: o.label
+    })
+  }
+  let pillsChildren
+  if (paired) {
+    const PILL_PAIR = 2
+    const rows = []
+    for (let i = 0; i < options.length; i += PILL_PAIR) {
+      rows.push(jsx('div', {
+        key: `pills-${i / PILL_PAIR}`,
+        style: { display: 'flex', gap: 4, paddingLeft: 22, marginTop: i === 0 ? 0 : 4 },
+        children: options.slice(i, i + PILL_PAIR).map(pill)
+      }))
+    }
+    pillsChildren = rows
+  } else {
+    pillsChildren = [
+      jsx('div', {
+        key: 'pills',
+        style: { display: 'flex', flexWrap: 'wrap', gap: 4, paddingLeft: 22 },
+        children: options.map(pill)
       })
-    }))
+    ]
   }
   return jsx('div', {
     title,
@@ -155,7 +167,7 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title }) {
           jsx('span', { key: 'cur', style: { fontSize: 12, opacity: 0.7 }, children: curLabel })
         ]
       }),
-      ...pillRows
+      ...pillsChildren
     ]
   })
 }
@@ -416,6 +428,7 @@ function BasaltChip({ ctx }) {
             value: ctxDisplay,
             options: ctxOptions,
             onChange: pickCtx,
+            paired: true,
             disabled: loadInFlight || busy || configBusy,
             title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.'
           }),
