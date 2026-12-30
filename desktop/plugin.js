@@ -98,9 +98,11 @@ function BasaltFrame({ ctx }) {
 function SelectRow({ icon, label, value, options, onChange, disabled, title }) {
   // Two-line row: header (icon + label + current value) and a wrapped row of
   // pill buttons, one per option, active one highlighted. Plain <button>s
-  // (proven peripheral-vision pattern) — a native <select> inside the Radix
-  // menu portal renders invisible. Pills stopPropagation + preventDefault so
-  // the menu stays open while picking; onChange fires with the chosen value.
+  // (proven peripheral-vision pattern) — always pass children inside the
+  // props object, never as a bare third-array argument to jsx(), which the
+  // packaged Electron app silently drops. Each pill stopPropagation +
+  // preventDefault so the menu stays open while picking; onChange fires with
+  // the chosen value.
   const cur = String(value)
   return jsx('div', {
     title,
