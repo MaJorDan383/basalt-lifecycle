@@ -3,9 +3,9 @@
  *
  * Status-bar chip for the local Basalt CUDA server (OpenAI-compatible,
  * http://127.0.0.1:8080). Menu: every found *.basalt pack with a per-row
- * Load / Unload action, a chip-adjustable idle auto-sleep setting, and
- * engine config (KV cache precision, max context, slots, vision) that writes
- * basalt_config.json and restarts the server.
+ * Load / Unload action, selection-box controls for idle auto-sleep, and
+ * engine config (KV cache precision — int8/nvfp4, max context, slots, vision)
+ * that writes basalt_config.json and restarts the server.
  *
  * Picker auto-load: selecting a Basalt model in the Hermes model picker starts
  * the engine (POST /load) and opens the Basalt web UI in the Hermes sidebar
@@ -95,6 +95,39 @@ function BasaltFrame({ ctx }) {
   ])
 }
 
+function SelectRow({ icon, label, value, options, onChange, disabled, title }) {
+  // Native <select> styled as a bare underline with a custom chevron (no box
+  // border, no focus ring, transparent background). onChange fires with the
+  // chosen value directly — no click-to-cycle index math.
+  return jsx('div', {
+    title,
+    style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', fontSize: 13 },
+    onPointerDown: (e) => { e.stopPropagation() },
+    children: [
+      jsx(Codicon, { key: 'ic', name: icon, className: 'mr-1 shrink-0 text-xs' }),
+      jsx('span', { key: 'lb', style: { flex: 1, opacity: 0.85 }, children: label }),
+      jsx('span', { key: 'sel', style: { position: 'relative', display: 'inline-flex', alignItems: 'center' } }, [
+        jsx('select', {
+          key: 's',
+          value: String(value),
+          disabled: Boolean(disabled),
+          onChange: (e) => onChange(e.target.value),
+          style: {
+            appearance: 'none', WebkitAppearance: 'none',
+            background: 'transparent', border: 'none', outline: 'none',
+            borderBottom: '1px solid rgba(127,127,127,0.35)',
+            color: 'inherit', font: 'inherit', fontSize: 13,
+            padding: '2px 16px 2px 2px', cursor: disabled ? 'default' : 'pointer',
+            opacity: disabled ? 0.55 : 1
+          },
+          children: options.map((o) => jsx('option', { key: String(o.value), value: String(o.value), children: o.label }))
+        }),
+        jsx('span', { key: 'chev', 'aria-hidden': true, style: { position: 'absolute', right: 2, pointerEvents: 'none', fontSize: 10, opacity: 0.6 }, children: '▾' })
+      ])
+    ]
+  })
+}
+
 function BasaltChip({ ctx }) {
   const [pollMs, setPollMs] = useState(POLL_MS)
   const status = useQuery({
@@ -131,18 +164,27 @@ function BasaltChip({ ctx }) {
   const autostart = state.autostart !== false
 
   const ec = state.engine_config || {}
-  const kvChoices = (ec.kv_choices && ec.kv_choices.length) ? ec.kv_choices : ['int8', 'nvfp4', 'fp8', 'fp16']
+  // KV: only int8 / nvfp4 as selections (user's two). int8 first (docs default).
+  const kvOptions = [
+    { value: 'int8', label: 'int8' },
+    { value: 'nvfp4', label: 'nvfp4' }
+  ]
   const kvNow = String(ec.kv || ec.live_kv || '').toLowerCase()
-  const nextKv = (() => { const i = kvChoices.indexOf(kvNow); return kvChoices[(i + 1) % kvChoices.length] })()
+  const kvDisplay = kvOptions.some((o) => o.value === kvNow) ? kvNow : 'int8'
   const ctxOpts = (ec.context_options && ec.context_options.length) ? ec.context_options : [65536, 131072, 262144, 524288, 1048576]
   const ctxNow = Number(ec.max_context) || 0
-  const nextCtx = (() => { const i = ctxOpts.indexOf(ctxNow); return ctxOpts[(i + 1) % ctxOpts.length] })()
+  const ctxOptions = ctxOpts.map((n) => ({ value: String(n), label: fmtCtx(n) }))
+  const ctxDisplay = ctxOptions.some((o) => o.value === String(ctxNow)) ? String(ctxNow) : String(ctxOpts[0])
   const slotOpts = (ec.slot_options && ec.slot_options.length) ? ec.slot_options : [1, 2, 4, 8]
   const slotsNow = Number(ec.slots) || 1
-  const nextSlots = (() => { const i = slotOpts.indexOf(slotsNow); return slotOpts[(i + 1) % slotOpts.length] })()
+  const slotOptions = slotOpts.map((n) => ({ value: String(n), label: String(n) }))
+  const slotsDisplay = slotOptions.some((o) => o.value === String(slotsNow)) ? String(slotsNow) : '1'
   const visionOpts = (ec.vision_options && ec.vision_options.length) ? ec.vision_options : ['dynamic', 'off', 'cpu']
   const visionNow = String(ec.vision || '').toLowerCase()
-  const nextVision = (() => { const i = visionOpts.indexOf(visionNow); return visionOpts[(i + 1) % visionOpts.length] })()
+  const visionOptions = visionOpts.map((v) => ({ value: v, label: v }))
+  const visionDisplay = visionOptions.some((o) => o.value === visionNow) ? visionNow : 'dynamic'
+  const idleOptions = IDLE_PRESETS.map((n) => ({ value: String(n), label: n > 0 ? `${n} min` : 'off' }))
+  const idleDisplay = idleOptions.some((o) => o.value === String(idleMin)) ? String(idleMin) : '15'
 
   useEffect(() => {
     setNotice('')
@@ -198,13 +240,11 @@ function BasaltChip({ ctx }) {
       .then(() => status.refetch()).catch(() => {})
   }
 
-  const cycleIdle = () => {
-    const idx = IDLE_PRESETS.indexOf(idleMin)
-    const next = IDLE_PRESETS[(idx + 1) % IDLE_PRESETS.length]
-    saveIdle(next)
+  const pickIdle = (v) => {
+    const n = Number(v)
+    if (!Number.isFinite(n) || n === idleMin) return
+    saveIdle(n)
   }
-  const idleLabel = idleMin > 0 ? `${idleMin} min` : 'off'
-  const nextIdle = (() => { const i = IDLE_PRESETS.indexOf(idleMin); const n = IDLE_PRESETS[(i + 1) % IDLE_PRESETS.length]; return n > 0 ? `${n} min` : 'off' })()
 
   const setEngineConfig = (patch) => {
     if (typeof ctx.rest !== 'function') return
@@ -220,21 +260,23 @@ function BasaltChip({ ctx }) {
       .catch((e) => { if (aliveRef.current) { setConfigBusy(false); setNotice((e && e.message) || 'config failed'); status.refetch() } })
   }
 
-  const cycleKv = () => {
-    if (loadInFlight || busy || configBusy) return
-    setEngineConfig({ kv: nextKv })
+  const pickKv = (v) => {
+    if (loadInFlight || busy || configBusy || !v || v === kvNow) return
+    setEngineConfig({ kv: v })
   }
-  const cycleCtx = () => {
-    if (loadInFlight || busy || configBusy) return
-    setEngineConfig({ max_context: nextCtx })
+  const pickCtx = (v) => {
+    const n = Number(v)
+    if (loadInFlight || busy || configBusy || !Number.isFinite(n) || n === ctxNow) return
+    setEngineConfig({ max_context: n })
   }
-  const cycleSlots = () => {
-    if (loadInFlight || busy || configBusy) return
-    setEngineConfig({ slots: nextSlots })
+  const pickSlots = (v) => {
+    const n = Number(v)
+    if (loadInFlight || busy || configBusy || !Number.isFinite(n) || n === slotsNow) return
+    setEngineConfig({ slots: n })
   }
-  const cycleVision = () => {
-    if (loadInFlight || busy || configBusy) return
-    setEngineConfig({ vision: nextVision })
+  const pickVision = (v) => {
+    if (loadInFlight || busy || configBusy || !v || v === visionNow) return
+    setEngineConfig({ vision: v })
   }
 
   // Hermes model-picker auto-load: a Basalt pick becomes a Load + sidebar open.
@@ -310,51 +352,56 @@ function BasaltChip({ ctx }) {
           }),
           !(state.models || []).length ? jsx('div', { className: NOTE, children: up ? 'No models found.' : 'Basalt off — Load starts the engine.' }) : null,
           jsx(DropdownMenuSeparator, {}),
-          jsx(DropdownMenuItem, {
-            onSelect: cycleIdle,
-            title: 'Idle auto-sleep: engine releases VRAM after this many minutes without generation. Click to cycle.',
-            children: [
-              jsx(Codicon, { name: idleMin > 0 ? 'check' : 'blank', className: 'mr-2 text-xs' }),
-              `Idle unload: ${idleLabel}  (click → ${nextIdle})`
-            ]
+          jsx(SelectRow, {
+            key: 'idle',
+            icon: 'check',
+            label: 'Idle unload',
+            value: idleDisplay,
+            options: idleOptions,
+            onChange: pickIdle,
+            title: 'Idle auto-sleep: the engine releases VRAM after this many minutes without generation. Off disables it.'
           }),
           jsx(DropdownMenuSeparator, {}),
           jsx('div', { className: MENU_LABEL, children: 'Engine (restart applies)' }),
-          jsx(DropdownMenuItem, {
-            onSelect: cycleKv,
+          jsx(SelectRow, {
+            key: 'kv',
+            icon: 'database',
+            label: 'KV cache',
+            value: kvDisplay,
+            options: kvOptions,
+            onChange: pickKv,
             disabled: loadInFlight || busy || configBusy,
-            title: 'KV cache precision for the model. Changing writes basalt_config.json and restarts Basalt.',
-            children: [
-              jsx(Codicon, { name: 'database', className: 'mr-2 text-xs' }),
-              `KV cache: ${kvNow || '?'}  (click → ${nextKv})`
-            ]
+            title: 'KV cache precision for the model (int8 or nvfp4). Changing writes basalt_config.json and restarts Basalt.'
           }),
-          jsx(DropdownMenuItem, {
-            onSelect: cycleCtx,
+          jsx(SelectRow, {
+            key: 'ctx',
+            icon: 'dashboard',
+            label: 'Context',
+            value: ctxDisplay,
+            options: ctxOptions,
+            onChange: pickCtx,
             disabled: loadInFlight || busy || configBusy,
-            title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.',
-            children: [
-              jsx(Codicon, { name: 'dashboard', className: 'mr-2 text-xs' }),
-              `Context: ${fmtCtx(ctxNow)}  (click → ${fmtCtx(nextCtx)})`
-            ]
+            title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.'
           }),
-          jsx(DropdownMenuItem, {
-            onSelect: cycleSlots,
+          jsx(SelectRow, {
+            key: 'slots',
+            icon: 'layers',
+            label: 'Slots',
+            value: slotsDisplay,
+            options: slotOptions,
+            onChange: pickSlots,
             disabled: loadInFlight || busy || configBusy,
-            title: 'Parallel request slots (config max-running). Changing writes basalt_config.json and restarts Basalt.',
-            children: [
-              jsx(Codicon, { name: 'layers', className: 'mr-2 text-xs' }),
-              `Slots: ${slotsNow}  (click → ${nextSlots})`
-            ]
+            title: 'Parallel request slots (config max-running). Changing writes basalt_config.json and restarts Basalt.'
           }),
-          jsx(DropdownMenuItem, {
-            onSelect: cycleVision,
+          jsx(SelectRow, {
+            key: 'vision',
+            icon: 'eye',
+            label: 'Vision',
+            value: visionDisplay,
+            options: visionOptions,
+            onChange: pickVision,
             disabled: loadInFlight || busy || configBusy,
-            title: 'Vision tower mode: dynamic stages it in pinned host RAM (0 GiB idle VRAM), off disables images, cpu runs it on CPU. Changing writes basalt_config.json and restarts Basalt.',
-            children: [
-              jsx(Codicon, { name: 'eye', className: 'mr-2 text-xs' }),
-              `Vision: ${visionNow || '?'}  (click → ${nextVision})`
-            ]
+            title: 'Vision tower mode: dynamic stages it in pinned host RAM (0 GiB idle VRAM), off disables images, cpu runs it on CPU. Changing writes basalt_config.json and restarts Basalt.'
           }),
           ec.restart_required ? jsx('div', { className: NOTE, children: 'Config file differs from the running server — restart to apply.' }) : null,
           progressNote ? jsx('div', { className: NOTE, children: progressNote }) : null,
