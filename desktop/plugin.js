@@ -96,35 +96,44 @@ function BasaltFrame({ ctx }) {
 }
 
 function SelectRow({ icon, label, value, options, onChange, disabled, title }) {
-  // Native <select> in a thin bordered box (rounded, subtle fill, custom
-  // chevron, no focus ring) — reads as a control, not plain text. onChange
-  // fires with the chosen value directly — no click-to-cycle index math.
+  // Two-line row: header (icon + label + current value) and a wrapped row of
+  // pill buttons, one per option, active one highlighted. Plain <button>s
+  // (proven peripheral-vision pattern) — a native <select> inside the Radix
+  // menu portal renders invisible. Pills stopPropagation + preventDefault so
+  // the menu stays open while picking; onChange fires with the chosen value.
+  const cur = String(value)
   return jsx('div', {
     title,
-    style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', fontSize: 13 },
+    style: {
+      padding: '6px 8px', fontSize: 13,
+      opacity: disabled ? 0.55 : 1, pointerEvents: disabled ? 'none' : 'auto'
+    },
     onPointerDown: (e) => { e.stopPropagation() },
     children: [
-      jsx(Codicon, { key: 'ic', name: icon, className: 'mr-1 shrink-0 text-xs' }),
-      jsx('span', { key: 'lb', style: { flex: 1, opacity: 0.85 }, children: label }),
-      jsx('span', { key: 'sel', style: { position: 'relative', display: 'inline-flex', alignItems: 'center' } }, [
-        jsx('select', {
-          key: 's',
-          value: String(value),
-          disabled: Boolean(disabled),
-          onChange: (e) => onChange(e.target.value),
-          style: {
-            appearance: 'none', WebkitAppearance: 'none',
-            background: 'rgba(127,127,127,0.08)',
-            border: '1px solid rgba(127,127,127,0.45)', borderRadius: 6,
-            outline: 'none', color: 'inherit', font: 'inherit', fontSize: 13,
-            minWidth: 104, padding: '4px 26px 4px 8px',
-            cursor: disabled ? 'default' : 'pointer',
-            opacity: disabled ? 0.55 : 1
-          },
-          children: options.map((o) => jsx('option', { key: String(o.value), value: String(o.value), children: o.label }))
-        }),
-        jsx('span', { key: 'chev', 'aria-hidden': true, style: { position: 'absolute', right: 8, pointerEvents: 'none', fontSize: 10, opacity: 0.7 }, children: '▾' })
-      ])
+      jsx('div', { key: 'hd', style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 } }, [
+        jsx(Codicon, { key: 'ic', name: icon, className: 'shrink-0 text-xs' }),
+        jsx('span', { key: 'lb', style: { flex: 1, opacity: 0.85 }, children: label }),
+        jsx('span', { key: 'cur', style: { fontSize: 12, opacity: 0.7 }, children: cur })
+      ]),
+      jsx('div', { key: 'pills', style: { display: 'flex', flexWrap: 'wrap', gap: 4, paddingLeft: 22 } },
+        options.map((o) => {
+          const on = String(o.value) === cur
+          return jsx('button', {
+            key: String(o.value),
+            type: 'button',
+            'aria-pressed': on,
+            onClick: (e) => { e.stopPropagation(); e.preventDefault(); if (!on) onChange(o.value) },
+            style: {
+              fontSize: 12, padding: '2px 8px', borderRadius: 6, cursor: 'pointer',
+              border: '1px solid rgba(127,127,127,0.45)',
+              background: on ? 'rgba(96,165,250,0.22)' : 'rgba(127,127,127,0.10)',
+              color: 'inherit', font: 'inherit',
+              fontWeight: on ? 600 : 400
+            },
+            children: o.label
+          })
+        })
+      )
     ]
   })
 }
