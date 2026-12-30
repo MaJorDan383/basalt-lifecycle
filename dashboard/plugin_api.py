@@ -35,6 +35,9 @@ _CLIENT = None
 def _module(filename: str):
     path = _PLUGIN_DIR / filename
     name = "basalt_lifecycle_dash_" + filename[:-3]
+    cached = sys.modules.get(name)
+    if cached is not None and getattr(cached, "__file__", "") == str(path):
+        return cached
     spec = importlib.util.spec_from_loader(name, loader=None, origin=str(path))
     mod = importlib.util.module_from_spec(spec)
     mod.__file__ = str(path)
@@ -728,14 +731,22 @@ def _basalt_served_ids():
 
 def _picker_tick2(seen, current, served):
     if current is None:
-        return [], seen
+        return [], [], seen
     if not seen:
-        return [], dict(current)  # baseline
+        return [], [], dict(current)  # baseline
     changed = [m for sid, m in current.items() if seen.get(sid) != m]
     if not served:
-        return [], dict(current)
+        return [], [], dict(current)
     targets = [m for m in changed if m and str(m).strip().lower() in served]
-    return targets, dict(current)
+    # Sessions leaving a Basalt-served model for a non-Basalt one: unload
+    # only when the resident model matches the old id and no other session
+    # still points at a Basalt model (checked by _unload_now2).
+    unloads = []
+    for sid, m in current.items():
+        old = seen.get(sid)
+        if old and str(old).strip().lower() in served and (not m or str(m).strip().lower() not in served):
+            unloads.append(old)
+    return targets, unloads, dict(current)
 
 
 def _warm_now2(model):
@@ -753,6 +764,30 @@ def _warm_now2(model):
         pass
 
 
+def _unload_now2(old_model, current, served):
+    """Unload the resident Basalt model when the session that was using it
+    switched to another model — but only when no other session still points
+    at a Basalt-served id, so switching a second chat away doesn't drop the
+    model out from under the first."""
+    try:
+        c = client()
+        h = c.health(_BASE) or {}
+        if not h.get("loaded"):
+            return
+        resident = str(h.get("model") or "").strip().lower()
+        old_l = str(old_model or "").strip().lower()
+        if not resident or not old_l or not (resident == old_l or resident in old_l or old_l in resident):
+            return
+        others = [m for m in current.values() if m and str(m).strip().lower() in served]
+        if others:
+            return
+        if not _claim_worker():
+            return
+        _spawn_worker(lambda: _do_unload(old_model), "basalt-switch-unload")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _start_picker_watcher2():
     global _picker_started
     with _picker_start_lock:
@@ -766,11 +801,13 @@ def _start_picker_watcher2():
                 current = _read_session_models2()
                 served = _basalt_served_ids()
                 with _picker_seen_lock:
-                    targets, nxt = _picker_tick2(_picker_seen, current, served)
+                    targets, unloads, nxt = _picker_tick2(_picker_seen, current, served)
                     _picker_seen.clear()
                     _picker_seen.update(nxt)
                 for m in targets:
                     _warm_now2(m)
+                for m in unloads:
+                    _unload_now2(m, current or {}, served)
                 time.sleep(_PICKER_WATCH_S)
             except Exception:
                 time.sleep(_PICKER_WATCH_S)

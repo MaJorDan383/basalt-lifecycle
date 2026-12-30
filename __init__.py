@@ -28,6 +28,9 @@ def _module(filename: str):
     if not path.is_file():
         return None
     name = "basalt_lifecycle_" + filename[:-3]
+    cached = sys.modules.get(name)
+    if cached is not None and getattr(cached, "__file__", "") == str(path):
+        return cached
     try:
         spec = importlib.util.spec_from_file_location(name, str(path))
         mod = importlib.util.module_from_spec(spec)
@@ -60,6 +63,51 @@ def _provider_matches(provider, base_url, target, target_url) -> bool:
         return False
 
 
+_LOAD_IN_FLIGHT_LOCK = threading.Lock()
+_LOAD_IN_FLIGHT = False
+
+
+def _load_model_bg(client, base: str, model: str) -> None:
+    """Load `model` on a daemon thread, one load at a time. A prompt must
+    never wait for a 16 GiB pack to map, and concurrent prompts must not
+    stack duplicate /v1/load calls (the server would reject them, but the
+    retry loop here keeps the first attempt authoritative)."""
+    global _LOAD_IN_FLIGHT
+    with _LOAD_IN_FLIGHT_LOCK:
+        if _LOAD_IN_FLIGHT:
+            return
+        _LOAD_IN_FLIGHT = True
+
+    def _run():
+        global _LOAD_IN_FLIGHT
+        try:
+            deadline = time.time() + 300
+            last_try = 0.0
+            while time.time() < deadline:
+                if time.time() - last_try >= 10:
+                    try:
+                        client.load_model(base, model)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    last_try = time.time()
+                try:
+                    h = client.health(base, 1.0) or {}
+                except Exception:  # noqa: BLE001
+                    h = {}
+                if h.get("loaded"):
+                    break
+                time.sleep(2)
+        finally:
+            with _LOAD_IN_FLIGHT_LOCK:
+                _LOAD_IN_FLIGHT = False
+
+    try:
+        threading.Thread(target=_run, name="basalt-request-load", daemon=True).start()
+    except Exception:  # noqa: BLE001
+        with _LOAD_IN_FLIGHT_LOCK:
+            _LOAD_IN_FLIGHT = False
+
+
 def _ensure_running(base_url: str) -> None:
     try:
         client = _module("basalt_client.py")
@@ -67,13 +115,22 @@ def _ensure_running(base_url: str) -> None:
         if client is None or launcher is None:
             return
         base = base_url.rstrip("/")
-        if client.is_up(base):
+        if not client.is_up(base):
+            ok, _pid, _msg = launcher.launch(client, model_path=None, base=base)
+            if not ok:
+                logger.debug("basalt-lifecycle: launch failed: %s", _msg)
             return
-        ok, _pid, _msg = launcher.launch(client, model_path=None, base=base)
-        if not ok:
-            logger.debug("basalt-lifecycle: launch failed: %s", _msg)
+        # Server is up, but the model may be idle-unloaded: a prompt sent
+        # to an unloaded server never loads the model. Wake it on request.
+        try:
+            h = client.health(base, 1.0) or {}
+        except Exception:  # noqa: BLE001
+            h = {}
+        if h and not h.get("loaded") and not h.get("loading"):
+            model = str(h.get("model") or "").strip() or "glimmer"
+            _load_model_bg(client, base, model)
     except Exception:  # noqa: BLE001
-        logger.debug("basalt-lifecycle: ensure_running failed", exc_info=True)
+        logger.debug("basalt-lifecycle: ensure-running failed", exc_info=True)
 
 
 def on_pre_api_request(**kwargs) -> None:

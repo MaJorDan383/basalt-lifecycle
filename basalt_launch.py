@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import socket
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -85,7 +86,9 @@ def wait_health(client_mod, base, deadline=22.0, port=DEFAULT_PORT):
     return False, None
 
 
-_LAUNCH_LOCK = threading.Lock()
+_LOCK_HOLDER_KEY = "_basalt_launch_lock_holder"
+_lock_holder = sys.modules.setdefault(_LOCK_HOLDER_KEY, {})
+_LAUNCH_LOCK = _lock_holder.setdefault("lock", threading.Lock())
 
 
 def launch(client_mod, model_path=None, base="http://127.0.0.1:8080", port=DEFAULT_PORT):
