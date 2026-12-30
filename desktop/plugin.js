@@ -195,7 +195,7 @@ function BasaltChip({ ctx }) {
   ]
   const kvNow = String(ec.kv || ec.live_kv || '').toLowerCase()
   const kvDisplay = kvNow
-  const ctxOpts = (ec.context_options && ec.context_options.length) ? ec.context_options : [65536, 131072, 262144, 524288, 1048576]
+  const ctxOpts = (ec.context_options && ec.context_options.length) ? ec.context_options : [65536, 131072, 262144, 524288]
   const ctxNow = Number(ec.max_context) || 0
   const ctxOptions = ctxOpts.map((n) => ({ value: String(n), label: fmtCtx(n) }))
   const ctxDisplay = String(ctxNow)
