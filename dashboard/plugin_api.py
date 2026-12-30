@@ -25,6 +25,7 @@ _BASE = "http://127.0.0.1:8080"
 
 _BUSY_LOCK = threading.Lock()
 _SETTINGS_LOCK = threading.Lock()
+_WORKER_LOCK = threading.Lock()
 _BUSY: dict[str, Any] = {"loading": False, "phase": "", "target": "", "error": "", "since": 0.0}
 _WORKER_IN_FLIGHT = False
 _LAUNCHER = None
@@ -62,7 +63,49 @@ def _set_busy(**fields):
         if fields.get("loading") and not _BUSY.get("since"):
             _BUSY["since"] = time.time()
         if fields.get("loading") is False:
-            _BUSY.update({"phase": "", "target": "", "since": 0.0})
+            # Keep a failed worker's error visible: the chip shows the error
+            # note only while phase == "error", and clearing phase here erased
+            # it the instant the worker finished.
+            keep_err = bool(str(_BUSY.get("error") or "").strip())
+            _BUSY.update({
+                "phase": "error" if keep_err else "",
+                "target": "", "since": 0.0,
+            })
+
+
+def _claim_worker() -> bool:
+    """Atomically claim the single background worker slot.
+
+    /load, /unload, /config and the picker-warm watcher all check-and-set
+    _WORKER_IN_FLIGHT; doing that unlocked let two concurrent requests both
+    pass the check and spawn overlapping workers (double restart / lost load).
+    """
+    global _WORKER_IN_FLIGHT
+    with _WORKER_LOCK:
+        if _BUSY.get("loading") or _WORKER_IN_FLIGHT:
+            return False
+        _WORKER_IN_FLIGHT = True
+        return True
+
+
+def _release_worker():
+    global _WORKER_IN_FLIGHT
+    with _WORKER_LOCK:
+        _WORKER_IN_FLIGHT = False
+
+
+def _spawn_worker(fn, name):
+    """Run fn on a daemon thread and always release the worker claim after."""
+    def _run():
+        try:
+            fn()
+        finally:
+            _release_worker()
+    try:
+        threading.Thread(target=_run, name=name, daemon=True).start()
+    except Exception:
+        _release_worker()
+        raise
 
 
 def _busy_snapshot():
@@ -372,7 +415,12 @@ def _idle_watch():
                 # driver checkpoint is Linux-only, so /sleep answers
                 # "unsupported" and the server's Windows fallback is an
                 # unload — the next request swaps the model back in.
-                alias = str(h.get("model") or "")
+                alias = str(h.get("model") or "").strip()
+                if not alias:
+                    # sleep_model with an empty body is sleep_control (holds
+                    # every model until POST /wake, which nothing here sends).
+                    last_active = now
+                    continue
                 _st, sj = c.sleep_model(_BASE, alias)
                 if isinstance(sj, dict) and sj.get("status") == "unsupported":
                     c.unload_model(_BASE, alias)
@@ -456,39 +504,19 @@ def status():
 
 @router.post("/load")
 def load(body: dict = None):
-    global _WORKER_IN_FLIGHT
     model = (body or {}).get("model", "")
-    if _BUSY.get("loading") or _WORKER_IN_FLIGHT:
+    if not _claim_worker():
         return {"ok": False, "error": "a load/unload is already running"}
-    _WORKER_IN_FLIGHT = True
-
-    def _run():
-        global _WORKER_IN_FLIGHT
-        try:
-            _do_load(model)
-        finally:
-            _WORKER_IN_FLIGHT = False
-
-    threading.Thread(target=_run, name="basalt-load", daemon=True).start()
+    _spawn_worker(lambda: _do_load(model), "basalt-load")
     return {"ok": True, "accepted": True}
 
 
 @router.post("/unload")
 def unload(body: dict = None):
-    global _WORKER_IN_FLIGHT
     model = (body or {}).get("model", "")
-    if _BUSY.get("loading") or _WORKER_IN_FLIGHT:
+    if not _claim_worker():
         return {"ok": False, "error": "a load/unload is already running"}
-    _WORKER_IN_FLIGHT = True
-
-    def _run():
-        global _WORKER_IN_FLIGHT
-        try:
-            _do_unload(model)
-        finally:
-            _WORKER_IN_FLIGHT = False
-
-    threading.Thread(target=_run, name="basalt-unload", daemon=True).start()
+    _spawn_worker(lambda: _do_unload(model), "basalt-unload")
     return {"ok": True, "accepted": True}
 
 
@@ -513,7 +541,6 @@ def set_engine_config(body: dict = None):
     the server and starting it again with the edited file (and reloading the
     previously loaded model). A write that doesn't change anything is a no-op.
     """
-    global _WORKER_IN_FLIGHT
     body = body or {}
     c = client()
     summary = _engine_config_summary(c)
@@ -545,42 +572,43 @@ def set_engine_config(body: dict = None):
         vision = str(vision).strip().lower()
         if vision not in _VISION_OPTIONS:
             return {"ok": False, "error": f"vision must be one of {', '.join(_VISION_OPTIONS)}"}
-    cfg, path = _read_engine_config()
-    entry = _model_entry(cfg)
-    if not isinstance(entry, dict) or not path:
-        return {"ok": False, "error": "basalt_config.json not found beside basalt.exe"}
-    changed = False
-    if kv is not None and str(entry.get("kv") or "").lower() != kv:
-        entry["kv"] = kv
-        changed = True
-    if max_ctx is not None and entry.get("max-context") != max_ctx:
-        entry["max-context"] = max_ctx
-        changed = True
-    if slots is not None:
-        try:
-            cur_slots = int(entry.get("max-running") or 1)
-        except Exception:  # noqa: BLE001 - non-numeric max-running in the file
-            cur_slots = 1
-        if cur_slots != slots:
-            entry["max-running"] = slots
+    with _SETTINGS_LOCK:
+        cfg, path = _read_engine_config()
+        entry = _model_entry(cfg)
+        if not isinstance(entry, dict) or not path:
+            return {"ok": False, "error": "basalt_config.json not found beside basalt.exe"}
+        changed = False
+        if kv is not None and str(entry.get("kv") or "").lower() != kv:
+            entry["kv"] = kv
             changed = True
-    if vision is not None and str(entry.get("vision") or "").lower() != vision:
-        entry["vision"] = vision
-        changed = True
-    if not changed:
-        return {"ok": True, "changed": False, "restart": False, "engine_config": summary}
-    try:
+        if max_ctx is not None and entry.get("max-context") != max_ctx:
+            entry["max-context"] = max_ctx
+            changed = True
+        if slots is not None:
+            try:
+                cur_slots = int(entry.get("max-running") or 1)
+            except Exception:  # noqa: BLE001 - non-numeric max-running in the file
+                cur_slots = 1
+            if cur_slots != slots:
+                entry["max-running"] = slots
+                changed = True
+        if vision is not None and str(entry.get("vision") or "").lower() != vision:
+            entry["vision"] = vision
+            changed = True
+        if not changed:
+            return {"ok": True, "changed": False, "restart": False, "engine_config": summary}
         try:
-            prev = path.with_name(path.stem + ".prev.json")
-            prev.write_bytes(path.read_bytes())
-        except Exception:  # noqa: BLE001
-            pass
-        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
-    except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": f"could not write config: {e}"}
-    if _BUSY.get("loading") or _WORKER_IN_FLIGHT:
+            try:
+                prev = path.with_name(path.stem + ".prev.json")
+                prev.write_bytes(path.read_bytes())
+            except Exception:  # noqa: BLE001
+                pass
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+            os.replace(tmp, path)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"could not write config: {e}"}
+    if not _claim_worker():
         return {"ok": True, "changed": True, "restart": False, "saved_only": True,
                 "message": "saved; applies at next restart"}
     model_name = ""
@@ -589,16 +617,7 @@ def set_engine_config(body: dict = None):
         model_name = str(h.get("model") or "")
     except Exception:  # noqa: BLE001
         model_name = ""
-    _WORKER_IN_FLIGHT = True
-
-    def _run():
-        global _WORKER_IN_FLIGHT
-        try:
-            _do_restart(model_name)
-        finally:
-            _WORKER_IN_FLIGHT = False
-
-    threading.Thread(target=_run, name="basalt-restart", daemon=True).start()
+    _spawn_worker(lambda: _do_restart(model_name), "basalt-restart")
     return {"ok": True, "changed": True, "restart": True}
 
 
@@ -704,26 +723,16 @@ def _picker_tick2(seen, current, served):
 
 
 def _warm_now2(model):
-    global _WORKER_IN_FLIGHT
     try:
-        if _BUSY.get("loading") or _WORKER_IN_FLIGHT:
-            return
         c = client()
         h = c.health(_BASE) or {}
         if h.get("loaded") and str(h.get("model") or "").strip().lower() in (
             str(model).strip().lower(), ""
         ):
             return
-        _WORKER_IN_FLIGHT = True
-
-        def _run():
-            global _WORKER_IN_FLIGHT
-            try:
-                _do_load(model)
-            finally:
-                _WORKER_IN_FLIGHT = False
-
-        threading.Thread(target=_run, name="basalt-picker-warm", daemon=True).start()
+        if not _claim_worker():
+            return
+        _spawn_worker(lambda: _do_load(model), "basalt-picker-warm")
     except Exception:  # noqa: BLE001
         pass
 

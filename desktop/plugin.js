@@ -108,6 +108,8 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title }) {
   // preventDefault so the menu stays open while picking; onChange fires with
   // the chosen value.
   const cur = String(value)
+  const curOpt = options.find((o) => String(o.value) === cur)
+  const curLabel = curOpt ? curOpt.label : cur
   return jsx('div', {
     title,
     style: {
@@ -122,7 +124,7 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title }) {
         children: [
           jsx(Codicon, { key: 'ic', name: icon, className: 'shrink-0 text-xs' }),
           jsx('span', { key: 'lb', style: { flex: 1, opacity: 0.85 }, children: label }),
-          jsx('span', { key: 'cur', style: { fontSize: 12, opacity: 0.7 }, children: cur })
+          jsx('span', { key: 'cur', style: { fontSize: 12, opacity: 0.7 }, children: curLabel })
         ]
       }),
       jsx('div', {

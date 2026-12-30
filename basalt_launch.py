@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import socket
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -84,36 +85,46 @@ def wait_health(client_mod, base, deadline=22.0, port=DEFAULT_PORT):
     return False, None
 
 
+_LAUNCH_LOCK = threading.Lock()
+
+
 def launch(client_mod, model_path=None, base="http://127.0.0.1:8080", port=DEFAULT_PORT):
-    """Start basalt serve. Returns (ok, pid, message). Never raises."""
+    """Start basalt serve. Returns (ok, pid, message). Never raises.
+
+    Serialized with a module lock: the pre_api_request hook can fire from
+    several request threads at once, and two concurrent spawns would start
+    duplicate basalt.exe processes (each grabbing VRAM). Holding the lock
+    through the readiness wait lets a waiting caller see the first server.
+    """
     try:
-        if port_open(port=port):
-            h = client_mod.health(base, 1.0)
-            if h is not None:
-                return True, None, "already up"
-        d, exe = find_engine()
-        if exe is None:
-            return False, None, "basalt.exe not found in known engine dirs"
-        cfg = d / CONFIG_NAME
-        logf = open(d / LOG_NAME, "ab")
-        env = os.environ.copy()
-        for k in ("PYTHONPATH", "PYTHONHOME"):
-            env.pop(k, None)
-        if cfg.is_file():
-            cmd = [str(exe), "serve", "--config", str(cfg)]
-        elif model_path:
-            cmd = [str(exe), "serve", str(model_path), "--alias", "glimmer", "--gpu", "0",
-                   "--kv", "fp8", "--max-context", "262144", "--vision", "dynamic",
-                   "--spec", "16", "--vram-reserve-mib", "256", "--port", str(port)]
-        else:
-            return False, None, "no basalt_config.json and no model path given"
-        p = subprocess.Popen(
-            cmd, cwd=str(d), env=env, stdin=subprocess.DEVNULL,
-            stdout=logf, stderr=subprocess.STDOUT, **hidden_popen_kwargs()
-        )
+        with _LAUNCH_LOCK:
+            if port_open(port=port):
+                h = client_mod.health(base, 1.0)
+                if h is not None:
+                    return True, None, "already up"
+            d, exe = find_engine()
+            if exe is None:
+                return False, None, "basalt.exe not found in known engine dirs"
+            cfg = d / CONFIG_NAME
+            if cfg.is_file():
+                cmd = [str(exe), "serve", "--config", str(cfg)]
+            elif model_path:
+                cmd = [str(exe), "serve", str(model_path), "--alias", "glimmer", "--gpu", "0",
+                       "--kv", "fp8", "--max-context", "262144", "--vision", "dynamic",
+                       "--spec", "16", "--vram-reserve-mib", "256", "--port", str(port)]
+            else:
+                return False, None, "no basalt_config.json and no model path given"
+            env = os.environ.copy()
+            for k in ("PYTHONPATH", "PYTHONHOME"):
+                env.pop(k, None)
+            with open(d / LOG_NAME, "ab") as logf:
+                p = subprocess.Popen(
+                    cmd, cwd=str(d), env=env, stdin=subprocess.DEVNULL,
+                    stdout=logf, stderr=subprocess.STDOUT, **hidden_popen_kwargs()
+                )
+            ok, _h = wait_health(client_mod, base, 22.0, port=port)
     except Exception as e:  # noqa: BLE001 - launcher must never break a turn
         return False, None, f"spawn failed: {e}"
-    ok, _h = wait_health(client_mod, base, 22.0, port=port)
     if ok:
         return True, p.pid, "started"
     return True, p.pid, "spawned; model still loading behind /health (see serve log)"

@@ -25,6 +25,7 @@ DEFAULTS = {
     "sync_models": True,
     "unload_on_switch": True,
     "idle_minutes": 15,
+    "default_model": "",
 }
 HEALTH_TIMEOUT = 2.5
 REQ_TIMEOUT = 30.0
@@ -216,7 +217,7 @@ def load_settings(plugin_dir):
     over = _read_json(d / OVERRIDE_NAME, {})
     s = dict(DEFAULTS)
     for k, v in over.items():
-        if k in DEFAULTS or k in ("idle_minutes", "unload_on_switch", "autostart", "sync_models"):
+        if k in DEFAULTS:
             s[k] = v
     return s
 
