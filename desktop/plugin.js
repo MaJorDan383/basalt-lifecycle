@@ -137,8 +137,8 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title }) {
             onClick: (e) => { e.stopPropagation(); e.preventDefault(); if (!on) onChange(o.value) },
             style: {
               fontSize: 12, padding: '2px 8px', borderRadius: 6, cursor: 'pointer',
-              border: '1px solid rgba(127,127,127,0.45)',
-              background: on ? 'rgba(96,165,250,0.22)' : 'rgba(127,127,127,0.10)',
+              border: on ? '1px solid rgba(34,197,94,0.65)' : '1px solid rgba(127,127,127,0.45)',
+              background: on ? 'rgba(34,197,94,0.25)' : 'rgba(127,127,127,0.10)',
               color: 'inherit', font: 'inherit',
               fontWeight: on ? 600 : 400
             },
