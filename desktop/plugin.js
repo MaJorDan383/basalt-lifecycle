@@ -96,9 +96,9 @@ function BasaltFrame({ ctx }) {
 }
 
 function SelectRow({ icon, label, value, options, onChange, disabled, title }) {
-  // Native <select> styled as a bare underline with a custom chevron (no box
-  // border, no focus ring, transparent background). onChange fires with the
-  // chosen value directly — no click-to-cycle index math.
+  // Native <select> in a thin bordered box (rounded, subtle fill, custom
+  // chevron, no focus ring) — reads as a control, not plain text. onChange
+  // fires with the chosen value directly — no click-to-cycle index math.
   return jsx('div', {
     title,
     style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', fontSize: 13 },
@@ -114,15 +114,16 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title }) {
           onChange: (e) => onChange(e.target.value),
           style: {
             appearance: 'none', WebkitAppearance: 'none',
-            background: 'transparent', border: 'none', outline: 'none',
-            borderBottom: '1px solid rgba(127,127,127,0.35)',
-            color: 'inherit', font: 'inherit', fontSize: 13,
-            padding: '2px 16px 2px 2px', cursor: disabled ? 'default' : 'pointer',
+            background: 'rgba(127,127,127,0.08)',
+            border: '1px solid rgba(127,127,127,0.45)', borderRadius: 6,
+            outline: 'none', color: 'inherit', font: 'inherit', fontSize: 13,
+            minWidth: 104, padding: '4px 26px 4px 8px',
+            cursor: disabled ? 'default' : 'pointer',
             opacity: disabled ? 0.55 : 1
           },
           children: options.map((o) => jsx('option', { key: String(o.value), value: String(o.value), children: o.label }))
         }),
-        jsx('span', { key: 'chev', 'aria-hidden': true, style: { position: 'absolute', right: 2, pointerEvents: 'none', fontSize: 10, opacity: 0.6 }, children: '▾' })
+        jsx('span', { key: 'chev', 'aria-hidden': true, style: { position: 'absolute', right: 8, pointerEvents: 'none', fontSize: 10, opacity: 0.7 }, children: '▾' })
       ])
     ]
   })
@@ -331,7 +332,7 @@ function BasaltChip({ ctx }) {
       }),
       jsx(DropdownMenuContent, {
         align: 'end',
-        className: 'w-64',
+        className: 'w-72',
         children: [
           jsx('div', { className: MENU_LABEL, children: 'Models' }),
           ...(state.models || []).map((entry) => {
@@ -344,9 +345,13 @@ function BasaltChip({ ctx }) {
               disabled: rowDisabled,
               onSelect: () => { if (rowDisabled) return; if (rowResident) unload(); else load(entry.id) },
               children: [
-                jsx(Codicon, { name: rowBusy ? 'sync' : rowResident ? 'debug-stop' : 'play', spinning: Boolean(rowBusy), className: 'mr-2 text-xs' }),
-                jsx('span', { className: 'font-medium', children: rowResident ? (busy ? 'Freeing…' : 'Unload') : (loadInFlight ? 'Loading…' : 'Load') }),
-                jsx('span', { title: entry.id, className: 'ml-2 truncate text-muted-foreground', children: shortModel(entry.id) })
+                jsx(Codicon, { name: rowBusy ? 'sync' : rowResident ? 'debug-stop' : 'play', spinning: Boolean(rowBusy), className: 'mr-2 shrink-0 text-xs' }),
+                jsx('span', { title: entry.id, className: 'min-w-0 flex-1 truncate', children: shortModel(entry.id) }),
+                jsx('span', {
+                  className: 'ml-2 shrink-0 rounded-md border px-2 py-0.5 text-xs font-medium',
+                  style: { borderColor: 'rgba(127,127,127,0.45)', background: 'rgba(127,127,127,0.08)' },
+                  children: rowBusy ? '…' : rowResident ? 'Unload' : 'Load'
+                })
               ]
             })
           }),
