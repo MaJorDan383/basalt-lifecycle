@@ -203,7 +203,7 @@ function BasaltChip({ ctx }) {
   const slotsNow = Number(ec.slots) || 1
   const slotOptions = slotOpts.map((n) => ({ value: String(n), label: String(n) }))
   const slotsDisplay = String(slotsNow)
-  const visionOpts = (ec.vision_options && ec.vision_options.length) ? ec.vision_options : ['dynamic', 'off', 'cpu']
+  const visionOpts = (ec.vision_options && ec.vision_options.length) ? ec.vision_options : ['dynamic', 'off']
   const visionNow = String(ec.vision || '').toLowerCase()
   const visionOptions = visionOpts.map((v) => ({ value: v, label: v }))
   const visionDisplay = visionNow
@@ -429,7 +429,7 @@ function BasaltChip({ ctx }) {
             options: visionOptions,
             onChange: pickVision,
             disabled: loadInFlight || busy || configBusy,
-            title: 'Vision tower mode: dynamic stages it in pinned host RAM (0 GiB idle VRAM), off disables images, cpu runs it on CPU. Changing writes basalt_config.json and restarts Basalt.'
+            title: 'Vision tower mode: dynamic stages it in pinned host RAM (0 GiB idle VRAM), off disables images. Changing writes basalt_config.json and restarts Basalt.'
           }),
           ec.restart_required ? jsx('div', { className: NOTE, children: 'Config file differs from the running server — restart to apply.' }) : null,
           progressNote ? jsx('div', { className: NOTE, children: progressNote }) : null,
