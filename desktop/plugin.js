@@ -224,7 +224,7 @@ function BasaltChip({ ctx }) {
   const slotsNow = Number(ec.slots) || 1
   const slotOptions = slotOpts.map((n) => ({ value: String(n), label: String(n) }))
   const slotsDisplay = String(slotsNow)
-  const idleOptions = IDLE_PRESETS.map((n) => ({ value: String(n), label: n > 0 ? `${n} min` : 'off' }))
+  const idleOptions = IDLE_PRESETS.map((n) => ({ value: String(n), label: n > 0 ? `${n}m` : 'off' }))
   const idleDisplay = String(idleMin)
 
   useEffect(() => {
@@ -380,18 +380,34 @@ function BasaltChip({ ctx }) {
             const rowResident = Boolean(entry.resident)
             const rowDisabled = loadInFlight || busy
             const rowBusy = rowResident ? busy : loadInFlight
+            // Two lines per model: the name line, then the Load/Unload pill
+            // indented below it (same 22px gutter as the pill rows) so the
+            // popup stays narrow. The whole item selects; the pill is a
+            // styled span, not a nested button, so Radix owns the click.
             return jsx(DropdownMenuItem, {
               key: `model-${entry.id}`,
               title: entry.id,
               disabled: rowDisabled,
               onSelect: () => { if (rowDisabled) return; if (rowResident) unload(); else load(entry.id) },
               children: [
-                jsx(Codicon, { name: rowBusy ? 'sync' : rowResident ? 'debug-stop' : 'play', spinning: Boolean(rowBusy), className: 'mr-2 shrink-0 text-xs' }),
-                jsx('span', { title: entry.id, className: 'min-w-0 flex-1 truncate', children: shortModel(entry.id) }),
-                jsx('span', {
-                  className: 'ml-2 shrink-0 rounded-md border px-2 py-0.5 text-xs font-medium',
-                  style: { borderColor: 'rgba(127,127,127,0.45)', background: 'rgba(127,127,127,0.08)' },
-                  children: rowBusy ? '…' : rowResident ? 'Unload' : 'Load'
+                jsx('div', {
+                  key: 'name',
+                  style: { display: 'flex', alignItems: 'center', gap: 8 },
+                  children: [
+                    jsx(Codicon, { key: 'ic', name: rowBusy ? 'sync' : rowResident ? 'debug-stop' : 'play', spinning: Boolean(rowBusy), className: 'shrink-0 text-xs' }),
+                    jsx('span', { key: 'nm', title: entry.id, className: 'min-w-0 flex-1 truncate', children: shortModel(entry.id) })
+                  ]
+                }),
+                jsx('div', {
+                  key: 'action',
+                  style: { display: 'flex', paddingLeft: 22, paddingTop: 4 },
+                  children: [
+                    jsx('span', {
+                      className: 'rounded-md border px-2 py-0.5 text-xs font-medium',
+                      style: { borderColor: 'rgba(127,127,127,0.45)', background: 'rgba(127,127,127,0.08)' },
+                      children: rowBusy ? '…' : rowResident ? 'Unload' : 'Load'
+                    })
+                  ]
                 })
               ]
             })
