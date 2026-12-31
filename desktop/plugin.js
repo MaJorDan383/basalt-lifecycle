@@ -130,8 +130,8 @@ function SelectRow({ icon, label, value, appliedValue, options, onChange, disabl
       onClick: (e) => { e.stopPropagation(); e.preventDefault(); if (!isDraft) onChange(o.value) },
       style: {
         fontSize: 12, padding: '2px 8px', borderRadius: 6, cursor: 'pointer',
-        border: pending ? '1px solid rgba(234,179,8,0.65)' : isApplied ? '1px solid rgba(34,197,94,0.65)' : '1px solid rgba(127,127,127,0.45)',
-        background: pending ? 'rgba(234,179,8,0.25)' : isApplied ? 'rgba(34,197,94,0.25)' : 'rgba(127,127,127,0.10)',
+        border: pending ? '1px solid rgba(234,179,8,0.42)' : isApplied ? '1px solid rgba(34,197,94,0.42)' : '1px solid rgba(127,127,127,0.35)',
+        background: pending ? 'rgba(234,179,8,0.12)' : isApplied ? 'rgba(34,197,94,0.12)' : 'rgba(127,127,127,0.07)',
         color: 'inherit', font: 'inherit',
         fontWeight: pending || isApplied ? 600 : 400
       },
@@ -574,8 +574,8 @@ function BasaltChip({ ctx }) {
                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, width: '100%',
                 padding: '5px 10px', borderRadius: 6, fontSize: 13, fontWeight: 600,
                 cursor: pendingCount ? 'pointer' : 'default', font: 'inherit', color: 'inherit',
-                border: pendingCount ? '1px solid rgba(34,197,94,0.65)' : '1px solid rgba(127,127,127,0.35)',
-                background: pendingCount ? 'rgba(34,197,94,0.20)' : 'rgba(127,127,127,0.08)',
+                border: pendingCount ? '1px solid rgba(34,197,94,0.45)' : '1px solid rgba(127,127,127,0.3)',
+                background: pendingCount ? 'rgba(34,197,94,0.12)' : 'rgba(127,127,127,0.06)',
                 opacity: applyBusy || loadInFlight || busy || configBusy ? 0.6 : 1
               },
               children: applyBusy ? 'Applying…'
