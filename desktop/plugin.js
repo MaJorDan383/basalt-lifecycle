@@ -137,7 +137,6 @@ function BasaltFrame({ ctx }) {
   // and api/* fetches still resolve against the engine. No sandbox attr:
   // srcDoc inherits the parent origin, so localStorage works (i18n.js reads
   // it unguarded at load). Loopback-only, no key.
-  const [attempt, setAttempt] = useState(0)
   const [html, setHtml] = useState(null)
   const [error, setError] = useState('')
   const aliveRef = useRef(true)
@@ -162,13 +161,13 @@ function BasaltFrame({ ctx }) {
       })
       .catch((e) => { if (!cancelled && aliveRef.current) setError((e && e.message) || 'Basalt web UI unavailable') })
     return () => { cancelled = true }
-  }, [ctx, attempt])
+  }, [ctx])
   return jsx('div', {
     style: { width: '100%', height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 },
     children: [
       html
         ? jsx('iframe', {
-            key: `basalt-webui-${attempt}`,
+            key: 'basalt-webui',
             srcDoc: html,
             title: 'Basalt',
             style: { flex: 1, width: '100%', minHeight: 0, border: 'none', display: 'block', background: 'transparent' }
@@ -177,26 +176,7 @@ function BasaltFrame({ ctx }) {
             key: 'waiting',
             style: { flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, opacity: 0.7, padding: 16, textAlign: 'center' },
             children: error || 'Loading Basalt web UI…'
-          }),
-      jsx('div', {
-        key: 'bar',
-        style: { display: 'flex', alignItems: 'center', gap: 12, padding: '6px 10px', borderTop: '1px solid rgba(127,127,127,0.25)', fontSize: 12 },
-        children: [
-          jsx('span', { key: 'u', style: { opacity: 0.65 }, children: BASALT_URL }),
-          jsx('button', {
-            key: 'reload', type: 'button',
-            style: { background: 'transparent', border: 'none', color: 'inherit', font: 'inherit', fontSize: 12, cursor: 'pointer', textDecoration: 'underline', padding: 0 },
-            onClick: () => setAttempt((a) => a + 1),
-            children: 'Reload'
-          }),
-          jsx('button', {
-            key: 'open', type: 'button',
-            style: { background: 'transparent', border: 'none', color: 'inherit', font: 'inherit', fontSize: 12, cursor: 'pointer', textDecoration: 'underline', padding: 0 },
-            onClick: () => { if (!openBasaltWindow()) { try { ctx.os && ctx.os.openExternal && ctx.os.openExternal(BASALT_URL) } catch { /* noop */ } } },
-            children: 'Open in Hermes window'
           })
-        ]
-      })
     ]
   })
 }
