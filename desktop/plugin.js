@@ -115,8 +115,6 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
   // (KV cache under Context): smaller pills on a single indented line,
   // same green active state.
   const cur = String(value)
-  const curOpt = options.find((o) => String(o.value) === cur)
-  const curLabel = curOpt ? curOpt.label : cur
   const pill = (o, compact) => {
     const on = String(o.value) === cur
     return jsx('button', {
@@ -156,11 +154,10 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
     ]
   }
   // Compact subsection (e.g. KV cache under Context): one indented line,
-  // label + current value on the left, small pills on the right.
+  // label then small pills flowing flush left — no current-value readout,
+  // the active pill's green state carries it.
   if (sub && Array.isArray(sub.options) && sub.options.length) {
     const subCur = String(sub.value)
-    const subCurOpt = sub.options.find((o) => String(o.value) === subCur)
-    const subLabel = subCurOpt ? subCurOpt.label : subCur
     pillsChildren.push(jsx('div', {
       key: 'sub',
       title: sub.title,
@@ -173,10 +170,9 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
       children: [
         jsx(Codicon, { key: 'ic', name: sub.icon || 'database', className: 'shrink-0 text-xs', style: { opacity: 0.7 } }),
         jsx('span', { key: 'lb', style: { fontSize: 12, opacity: 0.7 }, children: sub.label }),
-        jsx('span', { key: 'cur', style: { fontSize: 11, opacity: 0.6 }, children: subLabel }),
         jsx('span', {
           key: 'pills',
-          style: { display: 'flex', gap: 4, marginLeft: 'auto' },
+          style: { display: 'flex', gap: 4 },
           children: sub.options.map((o) => {
             const on = String(o.value) === subCur
             return jsx('button', {
@@ -198,9 +194,10 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
       ]
     }))
   }
-  // Single-line mode: icon + label on the left, pills right-aligned on the
-  // same line — no header row, no separate pill line. The active pill's
-  // green state carries the current value, so no redundant readout.
+  // Single-line mode: icon + label, then the pills flowing flush left
+  // right after the label — no header row, no separate pill line, no
+  // redundant current-value readout (the active pill's green state
+  // carries it).
   if (single) {
     return jsx('div', {
       title,
@@ -215,7 +212,7 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
         jsx('span', { key: 'lb', style: { opacity: 0.85 }, children: label }),
         jsx('span', {
           key: 'pills',
-          style: { display: 'flex', gap: 4, marginLeft: 'auto' },
+          style: { display: 'flex', gap: 4 },
           children: options.map((o) => pill(o, false))
         })
       ]
@@ -234,8 +231,7 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
         style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 },
         children: [
           jsx(Codicon, { key: 'ic', name: icon, className: 'shrink-0 text-xs' }),
-          jsx('span', { key: 'lb', style: { flex: 1, opacity: 0.85 }, children: label }),
-          jsx('span', { key: 'cur', style: { fontSize: 12, opacity: 0.7 }, children: curLabel })
+          jsx('span', { key: 'lb', style: { opacity: 0.85 }, children: label })
         ]
       }),
       ...pillsChildren
