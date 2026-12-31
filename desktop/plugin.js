@@ -399,15 +399,6 @@ function BasaltChip({ ctx }) {
     if (loadInFlight || busy || configBusy || !Number.isFinite(n) || n === slotsNow) return
     setEngineConfig({ slots: n })
   }
-  const specOpts = (ec.spec_options && ec.spec_options.length) ? ec.spec_options : [0, 16]
-  const specNow = Number.isFinite(Number(ec.spec)) ? Number(ec.spec) : null
-  const specOptions = specOpts.map((n) => ({ value: String(n), label: n === 0 ? 'off' : String(n) }))
-  const specDisplay = specNow === null ? '' : String(specNow)
-  const pickSpec = (v) => {
-    const n = Number(v)
-    if (loadInFlight || busy || configBusy || !Number.isFinite(n) || n === specNow) return
-    setEngineConfig({ spec: n })
-  }
   const onOffOptions = [
     { value: 'true', label: 'on' },
     { value: 'false', label: 'off' }
@@ -473,16 +464,6 @@ function BasaltChip({ ctx }) {
         className: 'w-72',
         children: [
           jsx(SelectRow, {
-            key: 'idle',
-            icon: 'check',
-            label: 'Idle unload',
-            value: idleDisplay,
-            options: idleOptions,
-            onChange: pickIdle,
-            single: true,
-            title: 'Idle auto-sleep: the engine releases VRAM after this many minutes without generation. Off disables it.'
-          }),
-          jsx(SelectRow, {
             key: 'autostart',
             icon: 'play',
             label: 'Autostart',
@@ -530,18 +511,6 @@ function BasaltChip({ ctx }) {
             disabled: loadInFlight || busy || configBusy,
             title: 'KV cache precision for the model (int8 or nvfp4). Changing writes basalt_config.json and restarts Basalt.'
           }),
-          jsx(SelectRow, {
-            key: 'spec',
-            icon: 'zap',
-            label: 'Spec decode',
-            value: specDisplay,
-            options: specOptions,
-            onChange: pickSpec,
-            single: true,
-            divider: true,
-            disabled: loadInFlight || busy || configBusy,
-            title: 'Speculative draft length (config spec). 0 disables speculative decode. Changing writes basalt_config.json and restarts Basalt.'
-          }),
           ec.restart_required ? jsx('div', { className: NOTE, children: 'Config file differs from the running server — restart to apply.' }) : null,
           jsx(DropdownMenuSeparator, {}),
           jsx(SelectRow, {
@@ -555,6 +524,16 @@ function BasaltChip({ ctx }) {
             divider: true,
             disabled: loadInFlight || busy || configBusy,
             title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.'
+          }),
+          jsx(SelectRow, {
+            key: 'idle',
+            icon: 'check',
+            label: 'Idle unload',
+            value: idleDisplay,
+            options: idleOptions,
+            onChange: pickIdle,
+            single: true,
+            title: 'Idle auto-sleep: the engine releases VRAM after this many minutes without generation. Off disables it.'
           }),
           jsx('div', { className: MENU_LABEL, children: 'Models' }),
           ...(state.models || []).map((entry) => {
