@@ -5,9 +5,11 @@
  * http://127.0.0.1:8080). Menu: every found *.basalt pack with a per-row
  * Load / Unload action, and selection-box controls (Load on pick, Unload on
  * switch, idle auto-sleep, engine config — KV cache precision int8/nvfp4,
- * max context, slots) staged as a draft and committed together by one
- * master Apply / Reload button (amber pill = staged, green = applied).
- * Engine config writes basalt_config.json and restarts the server once.
+ * max context, slots). The settings-only rows (Load on pick, Unload on
+ * switch, idle) apply on click; the engine rows (KV, context, slots) stage
+ * as a draft and are committed together by one master Apply / Reload
+ * button (amber pill = staged, green = applied). Engine config writes
+ * basalt_config.json and restarts the server once.
  * Vision is left at the engine's dynamic default (no chip row).
  * The status-bar button tints faint green (loaded), yellow (loading) or
  * purple (idle/unloaded).
@@ -209,10 +211,7 @@ function draftFromStatus(state) {
     // seeds the draft identical to what is displayed (no phantom pending).
     kv: String(ec.kv || ec.live_kv || '').toLowerCase(),
     ctx: String(Number(ec.max_context) || 0),
-    slots: String(Number(ec.slots) || 1),
-    idle: String(typeof d.idle_minutes === 'number' ? d.idle_minutes : 15),
-    autostart: d.autostart !== false,
-    unload_on_switch: d.unload_on_switch !== false
+    slots: String(Number(ec.slots) || 1)
   }
 }
 
@@ -371,27 +370,32 @@ function BasaltChip({ ctx }) {
     if (loadInFlight || busy || configBusy || !Number.isFinite(n) || String(n) === (draft && draft.slots)) return
     setDraftField('slots', String(n))
   }
+  // Settings-only rows (idle unload, Load on pick, Unload on switch) need no
+  // engine reload, so they apply on click via /settings — no staging.
+  const saveSetting = (patch) => {
+    if (typeof ctx.rest !== 'function') return
+    ctx.rest('/settings', { method: 'POST', body: patch, timeoutMs: 30000 })
+      .then((r) => { if (aliveRef.current) { if (r && r.ok === false) setNotice(r.error || 'save failed'); status.refetch() } })
+      .catch((e) => { if (aliveRef.current) { setNotice((e && e.message) || 'save failed'); status.refetch() } })
+  }
   const pickIdle = (v) => {
     const n = Number(v)
-    if (!Number.isFinite(n) || String(n) === (draft && draft.idle)) return
-    setDraftField('idle', String(n))
+    if (!Number.isFinite(n) || String(n) === idleDisplay) return
+    saveSetting({ idle_minutes: n })
   }
   const pickToggle = (key) => (v) => {
     const b = v === 'true'
-    if (!draft || draft[key] === b) return
-    setDraftField(key, b)
+    const cur = key === 'autostart' ? autostart : state.unload_on_switch !== false
+    if (cur === b) return
+    saveSetting({ [key]: b })
   }
 
-  // Diffs between the draft and the committed values.
+  // Only engine rows (KV, context, slots) stage in the draft — the settings
+  // rows above apply on click. pendingCount is therefore engine-only.
   const enginePending = Boolean(draft) && (
     draft.kv !== kvNow || draft.ctx !== ctxDisplay || draft.slots !== slotsDisplay)
-  const settingsPending = Boolean(draft) && (
-    draft.idle !== idleDisplay || draft.autostart !== autostart ||
-    draft.unload_on_switch !== (state.unload_on_switch !== false))
   const pendingCount = (draft ? [
-    draft.kv !== kvNow, draft.ctx !== ctxDisplay, draft.slots !== slotsDisplay,
-    draft.idle !== idleDisplay, draft.autostart !== autostart,
-    draft.unload_on_switch !== (state.unload_on_switch !== false)
+    draft.kv !== kvNow, draft.ctx !== ctxDisplay, draft.slots !== slotsDisplay
   ].filter(Boolean).length : 0)
 
   const applyAll = () => {
@@ -400,16 +404,9 @@ function BasaltChip({ ctx }) {
     if (draft.kv !== kvNow) eng.kv = draft.kv
     if (draft.ctx !== ctxDisplay) { const n = Number(draft.ctx); if (Number.isFinite(n)) eng.max_context = n }
     if (draft.slots !== slotsDisplay) { const n = Number(draft.slots); if (Number.isFinite(n)) eng.slots = n }
-    const set = {}
-    if (draft.idle !== idleDisplay) { const n = Number(draft.idle); if (Number.isFinite(n)) set.idle_minutes = n }
-    if (draft.autostart !== autostart) set.autostart = draft.autostart
-    if (draft.unload_on_switch !== (state.unload_on_switch !== false)) set.unload_on_switch = draft.unload_on_switch
-    if (!Object.keys(eng).length && !Object.keys(set).length) return
+    if (!Object.keys(eng).length) return
     setApplyBusy(true); setNotice('')
-    const jobs = []
-    if (Object.keys(eng).length) jobs.push(setEngineConfig(eng))
-    if (Object.keys(set).length) jobs.push(ctx.rest('/settings', { method: 'POST', body: set, timeoutMs: 30000 }).catch(() => null))
-    Promise.allSettled(jobs).then(() => {
+    Promise.allSettled([setEngineConfig(eng)]).then(() => {
       if (!aliveRef.current) return
       setApplyBusy(false)
       refetchSoon()
@@ -518,24 +515,24 @@ function BasaltChip({ ctx }) {
             key: 'autostart',
             icon: 'play',
             label: 'Load on pick',
-            value: draft ? String(draft.autostart) : String(autostart),
+            value: String(autostart),
             appliedValue: String(autostart),
             options: onOffOptions,
             onChange: pickToggle('autostart'),
             single: true,
-            title: 'Load the engine when a Basalt model is picked in the Hermes model picker. Staged — commits with Apply.'
+            title: 'Load the engine when a Basalt model is picked in the Hermes model picker. Applies immediately.'
           }),
           jsx(SelectRow, {
             key: 'unload_on_switch',
             icon: 'debug-stop',
             label: 'Unload on switch',
-            value: draft ? String(draft.unload_on_switch) : String(state.unload_on_switch !== false),
+            value: String(state.unload_on_switch !== false),
             appliedValue: String(state.unload_on_switch !== false),
             options: onOffOptions,
             onChange: pickToggle('unload_on_switch'),
             single: true,
             divider: true,
-            title: 'Unload the resident model when the session that was using it switches to another model. Staged — commits with Apply.'
+            title: 'Unload the resident model when the session that was using it switches to another model. Applies immediately.'
           }),
           jsx(DropdownMenuSeparator, {}),
           jsx('div', { className: MENU_LABEL, children: 'Engine (apply reloads)' }),
@@ -604,13 +601,13 @@ function BasaltChip({ ctx }) {
             key: 'idle',
             icon: 'check',
             label: 'Idle unload',
-            value: draft ? draft.idle : idleDisplay,
+            value: idleDisplay,
             appliedValue: idleDisplay,
             options: idleOptions,
             onChange: pickIdle,
             single: true,
             divider: true,
-            title: 'Idle auto-sleep: the engine releases VRAM after this many minutes without generation. Off disables it. Staged — commits with Apply.'
+            title: 'Idle auto-sleep: the engine releases VRAM after this many minutes without generation. Off disables it. Applies immediately.'
           }),
           jsx(DropdownMenuSeparator, {}),
           jsx('div', { className: MENU_LABEL, children: 'Models' }),
