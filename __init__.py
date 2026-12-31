@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-MODULE_VERSION = "0.1.0"
+MODULE_VERSION = "1.0.0"
 PROVIDER = "basalt"
 DEFAULT_BASE_URL = "http://127.0.0.1:8080"
 DEFAULT_V1 = "http://127.0.0.1:8080/v1"
@@ -36,12 +36,13 @@ def _module(filename: str):
         spec = importlib.util.spec_from_file_location(name, str(path))
         mod = importlib.util.module_from_spec(spec)
         mod.__file__ = str(path)
-        sys.modules[name] = mod
         spec.loader.exec_module(mod)
-        return mod
     except Exception:  # noqa: BLE001
         logger.debug("basalt-lifecycle: could not load %s", filename, exc_info=True)
         return None
+    # Cache only after a successful exec (see dashboard half).
+    sys.modules[name] = mod
+    return mod
 
 
 def _provider_matches(provider, base_url, target, target_url) -> bool:

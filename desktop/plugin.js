@@ -249,6 +249,9 @@ function BasaltChip({ ctx }) {
   }, [status.data, busyLoad])
 
   const refetchSoon = () => {
+    // One chain at a time: a second action replaces the pending chain
+    // instead of stacking a second set of refetches.
+    if (timerRef.current) clearTimeout(timerRef.current)
     let tries = 0
     const tick = () => {
       if (!aliveRef.current) return

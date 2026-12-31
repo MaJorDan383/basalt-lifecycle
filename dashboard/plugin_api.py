@@ -536,6 +536,13 @@ threading.Thread(target=_idle_watch, name="basalt-idle-watch", daemon=True).star
 @router.get("/status")
 def status():
     c = client()
+    if c is None:
+        return {"ok": True, "server_up": False, "base_url": _BASE, "loaded": [],
+                "model": "", "configured_model_id": "", "engine_loading": False,
+                "models": [], "served_ids": [], "tps": None, "busy": _busy_snapshot(),
+                "default_model": "", "configured_model": "", "autostart": True,
+                "unload_on_switch": True, "idle_minutes": 15, "can_unload": False,
+                "health": {}, "engine_config": {}}
     s = c.load_settings(_PLUGIN_DIR)
     h = c.health(_BASE) or {}
     up = bool(h)
@@ -611,6 +618,8 @@ def status():
 @router.post("/load")
 def load(body: dict = None):
     model = (body or {}).get("model", "")
+    if client() is None or launcher() is None:
+        return {"ok": False, "error": "control modules failed to load"}
     if not _claim_worker():
         return {"ok": False, "error": "a load/unload is already running"}
     _spawn_worker(lambda: _do_load(model), "basalt-load")
@@ -620,6 +629,8 @@ def load(body: dict = None):
 @router.post("/unload")
 def unload(body: dict = None):
     model = (body or {}).get("model", "")
+    if client() is None:
+        return {"ok": False, "error": "control modules failed to load"}
     if not _claim_worker():
         return {"ok": False, "error": "a load/unload is already running"}
     _spawn_worker(lambda: _do_unload(model), "basalt-unload")
@@ -641,7 +652,8 @@ def settings(body: dict = None):
             return {"ok": False, "error": "idle_minutes must be an integer"}
         if not (0 <= patch["idle_minutes"] <= 120):
             return {"ok": False, "error": "idle_minutes must be 0..120"}
-    s = client().save_settings(_PLUGIN_DIR, patch)
+    with _SETTINGS_LOCK:
+        s = client().save_settings(_PLUGIN_DIR, patch)
     return {"ok": True, "settings": s}
 
 
@@ -741,6 +753,9 @@ def set_engine_config(body: dict = None):
             os.replace(tmp, path)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"could not write config: {e}"}
+    # The config file changed: drop the cached summary so the next poll
+    # compares the new file against the still-running server immediately.
+    _EC_CACHE["value"] = None
     if not _claim_worker():
         return {"ok": True, "changed": True, "restart": False, "saved_only": True,
                 "message": "saved; applies at next restart"}
