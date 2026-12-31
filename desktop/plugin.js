@@ -100,7 +100,7 @@ function BasaltFrame({ ctx }) {
   })
 }
 
-function SelectRow({ icon, label, value, options, onChange, disabled, title, paired, sub }) {
+function SelectRow({ icon, label, value, options, onChange, disabled, title, paired, single, sub }) {
   // Two-line row: header (icon + label + current value) and pill buttons, one
   // per option, active one highlighted. Plain <button>s (proven
   // peripheral-vision pattern) — always pass children inside the props
@@ -109,9 +109,11 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
   // preventDefault so the menu stays open while picking; onChange fires with
   // the chosen value. `paired` (Context only) lays pills in fixed rows of
   // two — first two on line one, the rest below, all sharing the same left
-  // indent; other rows use one wrapping flex line. `sub` renders a compact
-  // subsection directly under the main pills (KV cache under Context):
-  // smaller pills on a single indented line, same green active state.
+  // indent. `single` renders icon + label + pills on ONE line (Idle unload,
+  // Slots — both fit in the menu width) so the popup stays short.
+  // `sub` renders a compact subsection directly under the main pills
+  // (KV cache under Context): smaller pills on a single indented line,
+  // same green active state.
   const cur = String(value)
   const curOpt = options.find((o) => String(o.value) === cur)
   const curLabel = curOpt ? curOpt.label : cur
@@ -195,6 +197,29 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
         })
       ]
     }))
+  }
+  // Single-line mode: icon + label on the left, pills right-aligned on the
+  // same line — no header row, no separate pill line. The active pill's
+  // green state carries the current value, so no redundant readout.
+  if (single) {
+    return jsx('div', {
+      title,
+      style: {
+        display: 'flex', alignItems: 'center', gap: 8,
+        padding: '4px 8px', fontSize: 13,
+        opacity: disabled ? 0.55 : 1, pointerEvents: disabled ? 'none' : 'auto'
+      },
+      onPointerDown: (e) => { e.stopPropagation() },
+      children: [
+        jsx(Codicon, { key: 'ic', name: icon, className: 'shrink-0 text-xs' }),
+        jsx('span', { key: 'lb', style: { opacity: 0.85 }, children: label }),
+        jsx('span', {
+          key: 'pills',
+          style: { display: 'flex', gap: 4, marginLeft: 'auto' },
+          children: options.map((o) => pill(o, false))
+        })
+      ]
+    })
   }
   return jsx('div', {
     title,
@@ -427,6 +452,7 @@ function BasaltChip({ ctx }) {
             value: idleDisplay,
             options: idleOptions,
             onChange: pickIdle,
+            single: true,
             title: 'Idle auto-sleep: the engine releases VRAM after this many minutes without generation. Off disables it.'
           }),
           jsx(DropdownMenuSeparator, {}),
@@ -457,6 +483,7 @@ function BasaltChip({ ctx }) {
             value: slotsDisplay,
             options: slotOptions,
             onChange: pickSlots,
+            single: true,
             disabled: loadInFlight || busy || configBusy,
             title: 'Parallel request slots (config max-running). Changing writes basalt_config.json and restarts Basalt.'
           }),
