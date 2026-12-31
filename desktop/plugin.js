@@ -638,7 +638,7 @@ const CHIP_CSS = `
 .hermes-basalt-chip-icon { font-size: 12px; opacity: .7; }
 .hermes-basalt-chip-hot .hermes-basalt-chip-icon { opacity: 1; }
 .hermes-basalt-chip-off .hermes-basalt-chip-label { opacity: .6; }
-.hermes-basalt-chip-label { white-space: nowrap; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; }
+.hermes-basalt-chip-label { white-space: nowrap; max-width: 30ch; overflow: hidden; text-overflow: ellipsis; }
 `
 
 export default {
