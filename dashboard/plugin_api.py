@@ -862,6 +862,33 @@ def _check_updates():
     return out
 
 
+@router.get("/webui")
+def webui():
+    """Basalt's index page for the sidebar frame, fetched server-side.
+
+    The desktop renderer runs at file://, which Basalt's
+    `frame-ancestors 'self' http://127.0.0.1:*` CSP rejects, so a direct
+    iframe navigation lands on chrome-error://. The frame therefore renders
+    this HTML via srcDoc with a <base> injected, so relative web/*.js and
+    api/* fetches still resolve against http://127.0.0.1:8080.
+    """
+    import urllib.request
+    try:
+        req = urllib.request.Request(_BASE + "/", headers={"User-Agent": "hermes-basalt-lifecycle"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            html = r.read().decode("utf-8", "replace")
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": str(e)[:200]}
+    if "<base" not in html.lower():
+        base = f'<base href="{_BASE}/">'
+        if "<head" in html.lower():
+            idx = html.lower().index("<head") + 5
+            html = html[:idx] + base + html[idx:]
+        else:
+            html = base + html
+    return {"ok": True, "html": html}
+
+
 @router.post("/updates")
 def check_updates(body: dict = None):
     return _check_updates()
