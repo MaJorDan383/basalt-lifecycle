@@ -454,17 +454,6 @@ function BasaltChip({ ctx }) {
           jsx(DropdownMenuSeparator, {}),
           jsx('div', { className: MENU_LABEL, children: 'Engine (apply reloads)' }),
           jsx(SelectRow, {
-            key: 'ctx',
-            icon: 'dashboard',
-            label: 'Context',
-            value: ctxDisplay,
-            options: ctxOptions,
-            onChange: pickCtx,
-            paired: true,
-            disabled: loadInFlight || busy || configBusy,
-            title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.'
-          }),
-          jsx(SelectRow, {
             key: 'slots',
             icon: 'layers',
             label: 'Slots',
@@ -498,6 +487,17 @@ function BasaltChip({ ctx }) {
             // model name. No pill, no second line.
             return jsx(DropdownMenuItem, {
               key: `model-${entry.id}`,
+          jsx(SelectRow, {
+            key: 'ctx',
+            icon: 'dashboard',
+            label: 'Context',
+            value: ctxDisplay,
+            options: ctxOptions,
+            onChange: pickCtx,
+            paired: true,
+            disabled: loadInFlight || busy || configBusy,
+            title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.'
+          }),
               title: entry.id,
               disabled: rowDisabled,
               onSelect: () => { if (rowDisabled) return; if (rowResident) unload(); else load(entry.id) },
