@@ -793,9 +793,9 @@ export default {
       id: 'basalt-right',
       area: PANES_AREA,
       title: 'Basalt',
+      order: -1,
       data: {
         placement: 'right',
-        dock: { pane: 'workspace', pos: 'left' },
         width: '360px',
         minWidth: '300px',
         collapsible: true
