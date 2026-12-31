@@ -96,7 +96,8 @@ function BasaltFrame({ ctx }) {
   const [failed, setFailed] = useState(false)
   const onLoad = (e) => {
     let href = ''
-    try { href = e.currentTarget.contentWindow?.location?.href || '' } catch { /* opaque origin */ }
+    try { href = e.currentTarget.contentWindow?.location?.href || '' } catch (err) { href = `ERR:${(err && err.message) || err}` }
+    console.error(`[basalt-frame] load attempt=${attempt} href=${href}`)
     if (href.startsWith('chrome-error') || href === 'about:blank') {
       setFailed(true)
       if (attempt < 5) setTimeout(() => setAttempt((a) => a + 1), 800 * (attempt + 1))
