@@ -556,18 +556,6 @@ function BasaltChip({ ctx }) {
             disabled: loadInFlight || busy || configBusy,
             title: 'Max context length for the model. Staged — Apply & Reload writes basalt_config.json and restarts Basalt.'
           }),
-          jsx(SelectRow, {
-            key: 'idle',
-            icon: 'check',
-            label: 'Idle unload',
-            value: draft ? draft.idle : idleDisplay,
-            appliedValue: idleDisplay,
-            options: idleOptions,
-            onChange: pickIdle,
-            single: true,
-            divider: true,
-            title: 'Idle auto-sleep: the engine releases VRAM after this many minutes without generation. Off disables it. Staged — commits with Apply.'
-          }),
           jsx('div', {
             key: 'apply-row',
             style: { padding: '6px 8px', borderTop: '1px solid rgba(127,127,127,0.18)', marginTop: 6 },
@@ -589,6 +577,18 @@ function BasaltChip({ ctx }) {
                 : pendingCount ? `Apply${pendingCount ? ` · ${pendingCount} pending` : ''}`
                 : 'Apply'
             })
+          }),
+          jsx(SelectRow, {
+            key: 'idle',
+            icon: 'check',
+            label: 'Idle unload',
+            value: draft ? draft.idle : idleDisplay,
+            appliedValue: idleDisplay,
+            options: idleOptions,
+            onChange: pickIdle,
+            single: true,
+            divider: true,
+            title: 'Idle auto-sleep: the engine releases VRAM after this many minutes without generation. Off disables it. Staged — commits with Apply.'
           }),
           jsx('div', { className: MENU_LABEL, children: 'Models' }),
           ...(state.models || []).map((entry) => {
