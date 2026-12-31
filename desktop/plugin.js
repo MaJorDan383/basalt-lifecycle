@@ -456,11 +456,11 @@ function BasaltChip({ ctx }) {
   // loading/restarting, purple when the server is up but idle (unloaded),
   // no tint when the server is off.
   const chipTint = loadInFlight || busy || configBusy
-    ? { backgroundColor: 'rgba(234,179,8,0.16)', boxShadow: 'inset 0 0 0 1px rgba(234,179,8,0.55)' }
+    ? { backgroundColor: 'rgba(234,179,8,0.08)', boxShadow: 'inset 0 0 0 1px rgba(234,179,8,0.35)' }
     : resident
-      ? { backgroundColor: 'rgba(34,197,94,0.14)', boxShadow: 'inset 0 0 0 1px rgba(34,197,94,0.5)' }
+      ? { backgroundColor: 'rgba(34,197,94,0.07)', boxShadow: 'inset 0 0 0 1px rgba(34,197,94,0.32)' }
       : up
-        ? { backgroundColor: 'rgba(168,85,247,0.14)', boxShadow: 'inset 0 0 0 1px rgba(168,85,247,0.5)' }
+        ? { backgroundColor: 'rgba(168,85,247,0.07)', boxShadow: 'inset 0 0 0 1px rgba(168,85,247,0.32)' }
         : null
 
   return jsx(DropdownMenu, {
