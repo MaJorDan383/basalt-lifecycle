@@ -89,15 +89,32 @@ function BasaltFrame({ ctx }) {
   // allowlist drops allow-same-origin (it only re-adds it for https: via
   // siteOrigin), leaving an opaque origin where i18n.js's unguarded
   // localStorage.getItem throws at load and the whole UI stays white.
+  // Self-healing: a first load can race the server (or hit a transient
+  // connection refusal) and Chromium parks on a chrome-error:// page
+  // forever. onLoad detects that and retries with backoff + cache-buster.
+  const [attempt, setAttempt] = useState(0)
+  const [failed, setFailed] = useState(false)
+  const onLoad = (e) => {
+    let href = ''
+    try { href = e.currentTarget.contentWindow?.location?.href || '' } catch { /* opaque origin */ }
+    if (href.startsWith('chrome-error') || href === 'about:blank') {
+      setFailed(true)
+      if (attempt < 5) setTimeout(() => setAttempt((a) => a + 1), 800 * (attempt + 1))
+    } else {
+      setFailed(false)
+    }
+  }
+  const src = attempt ? `${BASALT_URL}?r=${attempt}` : BASALT_URL
   return jsx('div', {
     style: { width: '100%', height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 },
     children: [
       jsx('iframe', {
-        key: 'basalt-webui',
-        src: BASALT_URL,
+        key: `basalt-webui-${attempt}`,
+        src,
         title: 'Basalt',
         sandbox: 'allow-scripts allow-same-origin allow-forms allow-downloads',
         referrerPolicy: 'no-referrer',
+        onLoad,
         style: { flex: 1, width: '100%', height: '100%', border: 'none', display: 'block', background: 'transparent' }
       }),
       jsx('div', {
@@ -105,6 +122,13 @@ function BasaltFrame({ ctx }) {
         style: { display: 'flex', alignItems: 'center', gap: 12, padding: '6px 10px', borderTop: '1px solid rgba(127,127,127,0.25)', fontSize: 12 },
         children: [
           jsx('span', { key: 'u', style: { opacity: 0.65 }, children: BASALT_URL }),
+          failed ? jsx('span', { key: 'retry', style: { opacity: 0.65 }, children: `retrying… (${attempt})` }) : null,
+          jsx('button', {
+            key: 'reload', type: 'button',
+            style: { background: 'transparent', border: 'none', color: 'inherit', font: 'inherit', fontSize: 12, cursor: 'pointer', textDecoration: 'underline', padding: 0 },
+            onClick: () => { setFailed(false); setAttempt((a) => a + 1) },
+            children: 'Reload'
+          }),
           jsx('button', {
             key: 'open', type: 'button',
             style: { background: 'transparent', border: 'none', color: 'inherit', font: 'inherit', fontSize: 12, cursor: 'pointer', textDecoration: 'underline', padding: 0 },
