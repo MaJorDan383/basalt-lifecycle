@@ -477,16 +477,6 @@ function BasaltChip({ ctx }) {
           }),
           ec.restart_required ? jsx('div', { className: NOTE, children: 'Config file differs from the running server — restart to apply.' }) : null,
           jsx(DropdownMenuSeparator, {}),
-          jsx('div', { className: MENU_LABEL, children: 'Models' }),
-          ...(state.models || []).map((entry) => {
-            const rowResident = Boolean(entry.resident)
-            const rowDisabled = loadInFlight || busy
-            const rowBusy = rowResident ? busy : loadInFlight
-            // Unsloth theme: one line — icon, then the action word (Load /
-            // Unload / Loading… / Freeing VRAM…), then the muted truncated
-            // model name. No pill, no second line.
-            return jsx(DropdownMenuItem, {
-              key: `model-${entry.id}`,
           jsx(SelectRow, {
             key: 'ctx',
             icon: 'dashboard',
@@ -498,6 +488,16 @@ function BasaltChip({ ctx }) {
             disabled: loadInFlight || busy || configBusy,
             title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.'
           }),
+          jsx('div', { className: MENU_LABEL, children: 'Models' }),
+          ...(state.models || []).map((entry) => {
+            const rowResident = Boolean(entry.resident)
+            const rowDisabled = loadInFlight || busy
+            const rowBusy = rowResident ? busy : loadInFlight
+            // Unsloth theme: one line — icon, then the action word (Load /
+            // Unload / Loading… / Freeing VRAM…), then the muted truncated
+            // model name. No pill, no second line.
+            return jsx(DropdownMenuItem, {
+              key: `model-${entry.id}`,
               title: entry.id,
               disabled: rowDisabled,
               onSelect: () => { if (rowDisabled) return; if (rowResident) unload(); else load(entry.id) },
