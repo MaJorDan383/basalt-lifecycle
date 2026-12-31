@@ -100,7 +100,7 @@ function BasaltFrame({ ctx }) {
   })
 }
 
-function SelectRow({ icon, label, value, options, onChange, disabled, title, paired, single, sub }) {
+function SelectRow({ icon, label, value, options, onChange, disabled, title, paired, single, divider, sub }) {
   // Two-line row: header (icon + label + current value) and pill buttons, one
   // per option, active one highlighted. Plain <button>s (proven
   // peripheral-vision pattern) — always pass children inside the props
@@ -111,9 +111,14 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
   // two — first two on line one, the rest below, all sharing the same left
   // indent. `single` renders icon + label + pills on ONE line (Idle unload,
   // Slots — both fit in the menu width) so the popup stays short.
+  // `divider` draws the faint borderTop line above the row (every section
+  // except the first), matching the old KV subsection divider.
   // `sub` renders a compact subsection directly under the main pills
   // (KV cache under Context): smaller pills on a single indented line,
   // same green active state.
+  const dividerStyle = divider
+    ? { borderTop: '1px solid rgba(127,127,127,0.18)', marginTop: 6 }
+    : {}
   const cur = String(value)
   const pill = (o, compact) => {
     const on = String(o.value) === cur
@@ -204,7 +209,8 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
       style: {
         display: 'flex', alignItems: 'center', gap: 8,
         padding: '4px 8px', fontSize: 13,
-        opacity: disabled ? 0.55 : 1, pointerEvents: disabled ? 'none' : 'auto'
+        opacity: disabled ? 0.55 : 1, pointerEvents: disabled ? 'none' : 'auto',
+        ...dividerStyle
       },
       onPointerDown: (e) => { e.stopPropagation() },
       children: [
@@ -222,7 +228,8 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
     title,
     style: {
       padding: '6px 8px', fontSize: 13,
-      opacity: disabled ? 0.55 : 1, pointerEvents: disabled ? 'none' : 'auto'
+      opacity: disabled ? 0.55 : 1, pointerEvents: disabled ? 'none' : 'auto',
+      ...dividerStyle
     },
     onPointerDown: (e) => { e.stopPropagation() },
     children: [
@@ -483,6 +490,7 @@ function BasaltChip({ ctx }) {
             options: onOffOptions,
             onChange: pickToggle('autostart', autostart),
             single: true,
+            divider: true,
             title: 'Load the engine when a Basalt model is picked in the Hermes model picker.'
           }),
           jsx(SelectRow, {
@@ -493,6 +501,7 @@ function BasaltChip({ ctx }) {
             options: onOffOptions,
             onChange: pickToggle('unload_on_switch', state.unload_on_switch !== false),
             single: true,
+            divider: true,
             title: 'Unload the resident model when the session that was using it switches to another model.'
           }),
           jsx(DropdownMenuSeparator, {}),
@@ -505,6 +514,7 @@ function BasaltChip({ ctx }) {
             options: slotOptions,
             onChange: pickSlots,
             single: true,
+            divider: true,
             disabled: loadInFlight || busy || configBusy,
             title: 'Parallel request slots (config max-running). Changing writes basalt_config.json and restarts Basalt.'
           }),
@@ -516,6 +526,7 @@ function BasaltChip({ ctx }) {
             options: kvOptions,
             onChange: pickKv,
             single: true,
+            divider: true,
             disabled: loadInFlight || busy || configBusy,
             title: 'KV cache precision for the model (int8 or nvfp4). Changing writes basalt_config.json and restarts Basalt.'
           }),
@@ -527,6 +538,7 @@ function BasaltChip({ ctx }) {
             options: specOptions,
             onChange: pickSpec,
             single: true,
+            divider: true,
             disabled: loadInFlight || busy || configBusy,
             title: 'Speculative draft length (config spec). 0 disables speculative decode. Changing writes basalt_config.json and restarts Basalt.'
           }),
@@ -540,6 +552,7 @@ function BasaltChip({ ctx }) {
             options: ctxOptions,
             onChange: pickCtx,
             paired: true,
+            divider: true,
             disabled: loadInFlight || busy || configBusy,
             title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.'
           }),
