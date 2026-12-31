@@ -98,9 +98,10 @@ function openBasaltWindow() {
     if (!Object.prototype.hasOwnProperty.call(store, 'default')) store.default = [tab]
     window.localStorage.setItem(PREVIEW_TABS_KEY, JSON.stringify(store))
     const bridge = window.hermesDesktop
+    console.error('[basalt-window] open', BASALT_TAB_ID, 'bridge=', !!(bridge && typeof bridge.openBrowserWindow === 'function'))
     if (bridge && typeof bridge.openBrowserWindow === 'function') {
       const r = bridge.openBrowserWindow(BASALT_TAB_ID)
-      if (r && typeof r.catch === 'function') r.catch(() => {})
+      if (r && typeof r.then === 'function') r.then((v) => console.error('[basalt-window] result', JSON.stringify(v))).catch((e) => console.error('[basalt-window] error', String(e)))
       return true
     }
   } catch { /* fall through */ }
