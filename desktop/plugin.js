@@ -105,7 +105,7 @@ function BasaltFrame({ ctx }) {
       setFailed(false)
     }
   }
-  const src = attempt ? `${BASALT_URL}?r=${attempt}` : BASALT_URL
+  const src = attempt ? `${BASALT_URL}?r=${attempt}` : 'http://127.0.0.1:8080/health' // DEBUG probe: JSON, no HTML/JS
   return jsx('div', {
     style: { width: '100%', height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 },
     children: [
