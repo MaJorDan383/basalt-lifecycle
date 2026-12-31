@@ -163,7 +163,7 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
       title: sub.title,
       style: {
         display: 'flex', alignItems: 'center', gap: 6,
-        paddingLeft: 22, marginTop: 6, paddingTop: 4,
+        marginTop: 6, paddingTop: 4,
         borderTop: '1px solid rgba(127,127,127,0.18)',
         opacity: disabled ? 0.55 : 1, pointerEvents: disabled ? 'none' : 'auto'
       },
