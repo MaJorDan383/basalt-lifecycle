@@ -133,8 +133,11 @@ def _ensure_running(base_url: str, model: str = "") -> None:
         except Exception:  # noqa: BLE001
             h = {}
         if h and not h.get("loaded") and not h.get("loading"):
-            target = (str(model or "").strip()
-                      or str(h.get("model") or "").strip() or "glimmer")
+            # The engine answers /v1/load by config alias, and /health still
+            # reports that alias while unloaded — prefer it over the request
+            # model id (a .basalt file stem answers 404 forever).
+            target = (str(h.get("model") or "").strip()
+                      or str(model or "").strip() or "glimmer")
             _load_model_bg(client, base, target)
     except Exception:  # noqa: BLE001
         logger.debug("basalt-lifecycle: ensure-running failed", exc_info=True)

@@ -233,6 +233,20 @@ def _engine_config_summary(c, up=None):
                             out["restart_required"] = True
                 except Exception:  # noqa: BLE001
                     pass
+                # Live spec (engine.metrics) vs config: a spec edit is
+                # otherwise invisible until the next restart.
+                try:
+                    st, mj = c._req(f"{_BASE}/metrics", "GET", None, 4.0)
+                    live_spec = (mj.get("engine") or {}).get("spec") if st == 200 else None
+                    if isinstance(live_spec, (int, float)) and isinstance(entry, dict):
+                        try:
+                            cur_spec = int(entry.get("spec"))
+                        except Exception:  # noqa: BLE001
+                            cur_spec = None
+                        if cur_spec is not None and int(live_spec) != cur_spec:
+                            out["restart_required"] = True
+                except Exception:  # noqa: BLE001
+                    pass
     except Exception:  # noqa: BLE001
         pass
     if not out["kv_supported"]:
@@ -249,6 +263,7 @@ def _do_restart(model: str = "", was_loaded: bool = False):
     """Stop the server, start it again with the edited config, and reload the
     model only if it was resident before the restart. An unloaded model must
     stay unloaded — config edits don't grab VRAM that wasn't in use."""
+    model = _alias_for(model)
     c = client()
     ln = launcher()
     _set_busy(loading=True, phase="stopping", target=model, error="")
@@ -365,6 +380,10 @@ def _do_load(model: str):
                 if not want or not resident or resident == want or resident in want or want in resident:
                     loaded = True
                     break
+            if h.get("loading"):
+                # A load is already running; don't stack another /v1/load.
+                time.sleep(2)
+                continue
             if time.time() - last_load >= 10:
                 try:
                     c.load_model(_BASE, model)
