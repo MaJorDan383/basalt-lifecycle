@@ -16,8 +16,10 @@
  *
  * Picker auto-load: selecting a Basalt model in the Hermes model picker starts
  * the engine (POST /load) and opens the Basalt web UI in its own bare Hermes
- * browser window (no address bar / tabs) via openBasaltWindow(). Mirrors the
- * proven strata-lifecycle + music-studio SDK seams.
+ * browser window (no address bar / tabs) via openBasaltWindow(). The web UI
+ * is also available as a full-page route and as a right-column pane
+ * (PANES_AREA, placement 'right'). Mirrors the proven strata-lifecycle +
+ * music-studio SDK seams.
  * Plain ESM, jsx() calls (no JSX syntax), namespace SDK import for back-compat.
  */
 import * as sdk from '@hermes/plugin-sdk'
@@ -27,7 +29,7 @@ import { jsx } from 'react/jsx-runtime'
 const {
   cn, Codicon, DropdownMenu, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuSeparator, DropdownMenuTrigger,
-  ROUTES_AREA, SIDEBAR_NAV_AREA, useQuery, useValue, host
+  ROUTES_AREA, SIDEBAR_NAV_AREA, PANES_AREA, useQuery, useValue, host
 } = sdk
 
 const ID = 'basalt-lifecycle'
@@ -785,5 +787,14 @@ export default {
     ctx.register({ id: 'basalt-chip', area: 'statusBar.right', order: 34, render: () => jsx(BasaltChip, { ctx }) })
     ctx.register({ id: 'basalt-frame', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(BasaltFrame, { ctx }) })
     ctx.register({ id: 'basalt-nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: 'Basalt', codicon: 'server-process' } })
+    // Right-column pane: the same web UI docked in the right sidebar, in
+    // addition to the full-page route and the bare browser-window pop-out.
+    ctx.register({
+      id: 'basalt-right',
+      area: PANES_AREA,
+      title: 'Basalt',
+      data: { placement: 'right', width: '520px', minWidth: '380px', collapsible: true },
+      render: () => jsx(BasaltFrame, { ctx })
+    })
   }
 }
