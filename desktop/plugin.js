@@ -512,7 +512,6 @@ function BasaltChip({ ctx }) {
             title: 'KV cache precision for the model (int8 or nvfp4). Changing writes basalt_config.json and restarts Basalt.'
           }),
           ec.restart_required ? jsx('div', { className: NOTE, children: 'Config file differs from the running server — restart to apply.' }) : null,
-          jsx(DropdownMenuSeparator, {}),
           jsx(SelectRow, {
             key: 'ctx',
             icon: 'dashboard',
@@ -533,6 +532,7 @@ function BasaltChip({ ctx }) {
             options: idleOptions,
             onChange: pickIdle,
             single: true,
+            divider: true,
             title: 'Idle auto-sleep: the engine releases VRAM after this many minutes without generation. Off disables it.'
           }),
           jsx('div', { className: MENU_LABEL, children: 'Models' }),
