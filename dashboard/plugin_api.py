@@ -315,7 +315,29 @@ def _do_restart(model: str = "", was_loaded: bool = False):
 
 # ── background workers (Basalt loads/unloads take seconds-to-minutes) ──
 
+def _alias_for(model: str) -> str:
+    """Engine /v1/load and /v1/unload take the config alias ("glimmer"), not
+    the .basalt file stem the disk scan reports as the model id. Passing the
+    stem answers 404 "model not found" forever. Map the stem to the alias
+    via basalt_config.json; pass anything else through unchanged."""
+    try:
+        cfg, _p = _read_engine_config()
+        entry = _model_entry(cfg)
+    except Exception:  # noqa: BLE001
+        return model
+    if not isinstance(entry, dict):
+        return model
+    alias = str(entry.get("alias") or "").strip()
+    if not alias:
+        return model
+    stem = Path(str(entry.get("model") or "")).stem
+    if stem and str(model or "").strip().lower() == stem.lower():
+        return alias
+    return model
+
+
 def _do_load(model: str):
+    model = _alias_for(model)
     c = client()
     ln = launcher()
     _set_busy(loading=True, phase="starting", target=model, error="")
@@ -360,6 +382,7 @@ def _do_load(model: str):
 
 
 def _do_unload(model: str):
+    model = _alias_for(model)
     c = client()
     _set_busy(loading=True, phase="unloading", target=model, error="")
     try:
