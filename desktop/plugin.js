@@ -399,7 +399,7 @@ function BasaltChip({ ctx }) {
     if (loadInFlight || busy || configBusy || !Number.isFinite(n) || n === slotsNow) return
     setEngineConfig({ slots: n })
   }
-  const specOpts = (ec.spec_options && ec.spec_options.length) ? ec.spec_options : [0, 8, 16]
+  const specOpts = (ec.spec_options && ec.spec_options.length) ? ec.spec_options : [0, 16]
   const specNow = Number.isFinite(Number(ec.spec)) ? Number(ec.spec) : null
   const specOptions = specOpts.map((n) => ({ value: String(n), label: n === 0 ? 'off' : String(n) }))
   const specDisplay = specNow === null ? '' : String(specNow)

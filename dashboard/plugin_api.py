@@ -126,7 +126,7 @@ _ENGINE_CONFIG_NAME = "basalt_config.json"
 _CONTEXT_OPTIONS = [65536, 131072, 262144, 524288]
 _KV_ORDER = ["int8", "nvfp4", "fp8", "fp16"]
 _SLOT_OPTIONS = [1, 2, 3, 4]                        # config "max-running"; engine allows 1..64
-_SPEC_OPTIONS = [0, 8, 16]                          # config "spec"; 0 = speculative decode off
+_SPEC_OPTIONS = [0, 16]                             # config "spec"; pack range 0..16, 16 fastest measured (173 tok/s vs 66.5 off)
 _VISION_OPTIONS = ["dynamic", "off"]             # --vision modes (cpu + GPU-number modes omitted)
 
 
