@@ -793,7 +793,13 @@ export default {
       id: 'basalt-right',
       area: PANES_AREA,
       title: 'Basalt',
-      data: { placement: 'right', width: '520px', minWidth: '380px', collapsible: true },
+      data: {
+        placement: 'right',
+        dock: { pane: 'workspace', pos: 'right' },
+        width: '520px',
+        minWidth: '380px',
+        collapsible: true
+      },
       render: () => jsx(BasaltFrame, { ctx })
     })
   }
