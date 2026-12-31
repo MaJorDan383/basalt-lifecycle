@@ -94,7 +94,12 @@ def _load_model_bg(client, base: str, model: str) -> None:
                 except Exception:  # noqa: BLE001
                     h = {}
                 if h.get("loaded"):
-                    break
+                    # Resident — but only stop if it's the target (substring:
+                    # health reports the alias, callers may pass a file stem).
+                    resident = str(h.get("model") or "").strip().lower()
+                    want = str(model or "").strip().lower()
+                    if not want or not resident or resident == want or resident in want or want in resident:
+                        break
                 if time.time() - last_try >= 10:
                     try:
                         client.load_model(base, model)
@@ -156,7 +161,7 @@ def on_pre_api_request(**kwargs) -> None:
             return
         threading.Thread(
             target=_ensure_running,
-            args=(DEFAULT_BASE_URL, str(kwargs.get("model") or "")),
+            args=(base_url or DEFAULT_BASE_URL, str(kwargs.get("model") or "")),
             daemon=True, name="basalt-start",
         ).start()
     except Exception:  # noqa: BLE001
