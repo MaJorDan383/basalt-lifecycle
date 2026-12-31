@@ -3,10 +3,14 @@
  *
  * Status-bar chip for the local Basalt CUDA server (OpenAI-compatible,
  * http://127.0.0.1:8080). Menu: every found *.basalt pack with a per-row
- * Load / Unload action, selection-box controls for idle auto-sleep, and
- * engine config (KV cache precision — int8/nvfp4, max context, slots)
- * that writes basalt_config.json and restarts the server. Vision is left
- * at the engine's dynamic default (no chip row).
+ * Load / Unload action, and selection-box controls (Load on pick, Unload on
+ * switch, idle auto-sleep, engine config — KV cache precision int8/nvfp4,
+ * max context, slots) staged as a draft and committed together by one
+ * master Apply / Reload button (amber pill = staged, green = applied).
+ * Engine config writes basalt_config.json and restarts the server once.
+ * Vision is left at the engine's dynamic default (no chip row).
+ * The status-bar button tints faint green (loaded), yellow (loading) or
+ * purple (idle/unloaded).
  *
  * Picker auto-load: selecting a Basalt model in the Hermes model picker starts
  * the engine (POST /load) and opens the Basalt web UI in the Hermes sidebar
@@ -100,7 +104,7 @@ function BasaltFrame({ ctx }) {
   })
 }
 
-function SelectRow({ icon, label, value, options, onChange, disabled, title, single, divider }) {
+function SelectRow({ icon, label, value, appliedValue, options, onChange, disabled, title, single, divider }) {
   // Pill-button row: plain <button>s (proven peripheral-vision pattern) —
   // always pass children inside the props object, never as a bare
   // third-array argument to jsx(), which the packaged Electron app silently
@@ -108,24 +112,28 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, sin
   // while picking; onChange fires with the chosen value. `single` renders
   // icon + label + pills on ONE line (every current row) so the popup stays
   // short. `divider` draws the faint borderTop line above the row (every
-  // section except the first).
+  // section except the first). `value` is the draft selection, `appliedValue`
+  // the committed value: draft picks render amber, applied picks green.
   const dividerStyle = divider
     ? { borderTop: '1px solid rgba(127,127,127,0.18)', marginTop: 6 }
     : {}
   const cur = String(value)
+  const applied = appliedValue !== undefined ? String(appliedValue) : cur
   const pill = (o) => {
-    const on = String(o.value) === cur
+    const isDraft = String(o.value) === cur
+    const isApplied = String(o.value) === applied
+    const pending = isDraft && !isApplied
     return jsx('button', {
       key: String(o.value),
       type: 'button',
-      'aria-pressed': on,
-      onClick: (e) => { e.stopPropagation(); e.preventDefault(); if (!on) onChange(o.value) },
+      'aria-pressed': isDraft,
+      onClick: (e) => { e.stopPropagation(); e.preventDefault(); if (!isDraft) onChange(o.value) },
       style: {
         fontSize: 12, padding: '2px 8px', borderRadius: 6, cursor: 'pointer',
-        border: on ? '1px solid rgba(34,197,94,0.65)' : '1px solid rgba(127,127,127,0.45)',
-        background: on ? 'rgba(34,197,94,0.25)' : 'rgba(127,127,127,0.10)',
+        border: pending ? '1px solid rgba(234,179,8,0.65)' : isApplied ? '1px solid rgba(34,197,94,0.65)' : '1px solid rgba(127,127,127,0.45)',
+        background: pending ? 'rgba(234,179,8,0.25)' : isApplied ? 'rgba(34,197,94,0.25)' : 'rgba(127,127,127,0.10)',
         color: 'inherit', font: 'inherit',
-        fontWeight: on ? 600 : 400
+        fontWeight: pending || isApplied ? 600 : 400
       },
       children: o.label
     })
@@ -184,6 +192,24 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, sin
   })
 }
 
+// Snapshot of the committed setting values, used to seed the chip's draft.
+// Draft picks are staged locally (amber pills) and only committed by the
+// master Apply / Reload button.
+function draftFromStatus(state) {
+  const d = state || {}
+  const ec = d.engine_config || {}
+  return {
+    // Fallbacks match the render derivations exactly, so a missing value
+    // seeds the draft identical to what is displayed (no phantom pending).
+    kv: String(ec.kv || ec.live_kv || '').toLowerCase(),
+    ctx: String(Number(ec.max_context) || 0),
+    slots: String(Number(ec.slots) || 1),
+    idle: String(typeof d.idle_minutes === 'number' ? d.idle_minutes : 15),
+    autostart: d.autostart !== false,
+    unload_on_switch: d.unload_on_switch !== false
+  }
+}
+
 function BasaltChip({ ctx }) {
   const [pollMs, setPollMs] = useState(POLL_MS)
   const status = useQuery({
@@ -195,11 +221,14 @@ function BasaltChip({ ctx }) {
   const [busyUnload, setBusyUnload] = useState(false)
   const [busyLoad, setBusyLoad] = useState(false)
   const [configBusy, setConfigBusy] = useState(false)
+  const [applyBusy, setApplyBusy] = useState(false)
+  const [draft, setDraft] = useState(null)
   const [notice, setNotice] = useState('')
   const timerRef = useRef(null)
   const aliveRef = useRef(true)
   const pickBaseline = useRef(null)
   const autoLoadRef = useRef('')
+  const draftInitRef = useRef(false)
 
   useEffect(() => () => {
     aliveRef.current = false
@@ -241,6 +270,19 @@ function BasaltChip({ ctx }) {
   useEffect(() => {
     setNotice('')
   }, [status.data && status.data.model, status.data && status.data.server_up])
+
+  // Seed the draft from the first real status; polls after that must NOT
+  // reseed (an open menu keeps the user's staged picks).
+  useEffect(() => {
+    if (!draftInitRef.current && status.data) {
+      draftInitRef.current = true
+      setDraft(draftFromStatus(status.data))
+    }
+  }, [status.data])
+
+  const setDraftField = (key, value) => {
+    setDraft((d) => (d ? { ...d, [key]: value } : draftFromStatus(state)))
+  }
 
   useEffect(() => {
     const d = status.data || {}
@@ -290,55 +332,80 @@ function BasaltChip({ ctx }) {
       .catch((e) => { if (aliveRef.current) { setBusyLoad(false); setNotice((e && e.message) || 'load failed'); status.refetch() } })
   }
 
-  const saveIdle = (mins) => {
-    ctx.rest('/settings', { method: 'POST', body: { idle_minutes: mins } })
-      .then(() => status.refetch()).catch(() => {})
-  }
-
-  const saveSetting = (key, value) => {
-    ctx.rest('/settings', { method: 'POST', body: { [key]: value } })
-      .then(() => status.refetch()).catch(() => {})
-  }
-
-  const pickIdle = (v) => {
-    const n = Number(v)
-    if (!Number.isFinite(n) || n === idleMin) return
-    saveIdle(n)
-  }
-
-  const pickToggle = (key, current) => (v) => {
-    const b = v === 'true'
-    if (b === current) return
-    saveSetting(key, b)
-  }
-
   const setEngineConfig = (patch) => {
-    if (typeof ctx.rest !== 'function') return
+    if (typeof ctx.rest !== 'function') return Promise.resolve(null)
     setConfigBusy(true); setNotice('')
-    ctx.rest('/config', { method: 'POST', body: patch, timeoutMs: 30000 })
+    return ctx.rest('/config', { method: 'POST', body: patch, timeoutMs: 30000 })
       .then((r) => {
-        if (!aliveRef.current) return
+        if (!aliveRef.current) return r
         setConfigBusy(false)
-        if (r && r.ok === false) { setNotice(r.error || 'config failed'); status.refetch(); return }
+        if (r && r.ok === false) { setNotice(r.error || 'config failed'); status.refetch(); return r }
         if (r && r.saved_only) setNotice(r.message || 'Saved — applies at next restart')
         refetchSoon()
+        return r
       })
-      .catch((e) => { if (aliveRef.current) { setConfigBusy(false); setNotice((e && e.message) || 'config failed'); status.refetch() } })
+      .catch((e) => { if (aliveRef.current) { setConfigBusy(false); setNotice((e && e.message) || 'config failed'); status.refetch() } return null })
   }
 
+  // All pill picks only stage into the draft; nothing hits the engine until
+  // the master Apply / Reload button commits the whole combo at once.
   const pickKv = (v) => {
-    if (loadInFlight || busy || configBusy || !v || v === kvNow) return
-    setEngineConfig({ kv: v })
+    if (loadInFlight || busy || configBusy || !v || v === (draft && draft.kv)) return
+    setDraftField('kv', String(v).toLowerCase())
   }
   const pickCtx = (v) => {
     const n = Number(v)
-    if (loadInFlight || busy || configBusy || !Number.isFinite(n) || n === ctxNow) return
-    setEngineConfig({ max_context: n })
+    if (loadInFlight || busy || configBusy || !Number.isFinite(n) || String(n) === (draft && draft.ctx)) return
+    setDraftField('ctx', String(n))
   }
   const pickSlots = (v) => {
     const n = Number(v)
-    if (loadInFlight || busy || configBusy || !Number.isFinite(n) || n === slotsNow) return
-    setEngineConfig({ slots: n })
+    if (loadInFlight || busy || configBusy || !Number.isFinite(n) || String(n) === (draft && draft.slots)) return
+    setDraftField('slots', String(n))
+  }
+  const pickIdle = (v) => {
+    const n = Number(v)
+    if (!Number.isFinite(n) || String(n) === (draft && draft.idle)) return
+    setDraftField('idle', String(n))
+  }
+  const pickToggle = (key) => (v) => {
+    const b = v === 'true'
+    if (!draft || draft[key] === b) return
+    setDraftField(key, b)
+  }
+
+  // Diffs between the draft and the committed values.
+  const enginePending = Boolean(draft) && (
+    draft.kv !== kvNow || draft.ctx !== ctxDisplay || draft.slots !== slotsDisplay)
+  const settingsPending = Boolean(draft) && (
+    draft.idle !== idleDisplay || draft.autostart !== autostart ||
+    draft.unload_on_switch !== (state.unload_on_switch !== false))
+  const pendingCount = (draft ? [
+    draft.kv !== kvNow, draft.ctx !== ctxDisplay, draft.slots !== slotsDisplay,
+    draft.idle !== idleDisplay, draft.autostart !== autostart,
+    draft.unload_on_switch !== (state.unload_on_switch !== false)
+  ].filter(Boolean).length : 0)
+
+  const applyAll = () => {
+    if (!draft || applyBusy || loadInFlight || busy || configBusy) return
+    const eng = {}
+    if (draft.kv !== kvNow) eng.kv = draft.kv
+    if (draft.ctx !== ctxDisplay) { const n = Number(draft.ctx); if (Number.isFinite(n)) eng.max_context = n }
+    if (draft.slots !== slotsDisplay) { const n = Number(draft.slots); if (Number.isFinite(n)) eng.slots = n }
+    const set = {}
+    if (draft.idle !== idleDisplay) { const n = Number(draft.idle); if (Number.isFinite(n)) set.idle_minutes = n }
+    if (draft.autostart !== autostart) set.autostart = draft.autostart
+    if (draft.unload_on_switch !== (state.unload_on_switch !== false)) set.unload_on_switch = draft.unload_on_switch
+    if (!Object.keys(eng).length && !Object.keys(set).length) return
+    setApplyBusy(true); setNotice('')
+    const jobs = []
+    if (Object.keys(eng).length) jobs.push(setEngineConfig(eng))
+    if (Object.keys(set).length) jobs.push(ctx.rest('/settings', { method: 'POST', body: set, timeoutMs: 30000 }).catch(() => null))
+    Promise.allSettled(jobs).then(() => {
+      if (!aliveRef.current) return
+      setApplyBusy(false)
+      refetchSoon()
+    })
   }
   const onOffOptions = [
     { value: 'true', label: 'on' },
@@ -385,12 +452,27 @@ function BasaltChip({ ctx }) {
       : 'Starting Basalt…')
     : null
 
+  // Status-bar tint: faint green when a model is loaded, yellow while
+  // loading/restarting, purple when the server is up but idle (unloaded),
+  // no tint when the server is off.
+  const chipTint = loadInFlight || busy || configBusy
+    ? { backgroundColor: 'rgba(234,179,8,0.16)', boxShadow: 'inset 0 0 0 1px rgba(234,179,8,0.55)' }
+    : resident
+      ? { backgroundColor: 'rgba(34,197,94,0.14)', boxShadow: 'inset 0 0 0 1px rgba(34,197,94,0.5)' }
+      : up
+        ? { backgroundColor: 'rgba(168,85,247,0.14)', boxShadow: 'inset 0 0 0 1px rgba(168,85,247,0.5)' }
+        : null
+
   return jsx(DropdownMenu, {
+    // Opening the menu reseeds the draft from the committed values, so
+    // staged-but-unapplied picks from a previous open are discarded.
+    onOpenChange: (open) => { if (open) setDraft(draftFromStatus(state)) },
     children: [
       jsx(DropdownMenuTrigger, {
         asChild: true,
         children: jsx('button', {
           type: 'button',
+          style: chipTint || undefined,
           title: resident && model ? `${model}${state.tps ? ` · ${Math.round(state.tps)} t/s` : ''}` : label(state),
           className: cn('hermes-basalt-chip inline-flex h-full items-center gap-1 px-1.5 text-[0.6875rem] text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover) hover:text-foreground',
             up && resident && 'hermes-basalt-chip-hot', !up && 'hermes-basalt-chip-off'),
@@ -408,22 +490,24 @@ function BasaltChip({ ctx }) {
             key: 'autostart',
             icon: 'play',
             label: 'Load on pick',
-            value: String(autostart),
+            value: draft ? String(draft.autostart) : String(autostart),
+            appliedValue: String(autostart),
             options: onOffOptions,
-            onChange: pickToggle('autostart', autostart),
+            onChange: pickToggle('autostart'),
             single: true,
-            title: 'Load the engine when a Basalt model is picked in the Hermes model picker.'
+            title: 'Load the engine when a Basalt model is picked in the Hermes model picker. Staged — commits with Apply.'
           }),
           jsx(SelectRow, {
             key: 'unload_on_switch',
             icon: 'debug-stop',
             label: 'Unload on switch',
-            value: String(state.unload_on_switch !== false),
+            value: draft ? String(draft.unload_on_switch) : String(state.unload_on_switch !== false),
+            appliedValue: String(state.unload_on_switch !== false),
             options: onOffOptions,
-            onChange: pickToggle('unload_on_switch', state.unload_on_switch !== false),
+            onChange: pickToggle('unload_on_switch'),
             single: true,
             divider: true,
-            title: 'Unload the resident model when the session that was using it switches to another model.'
+            title: 'Unload the resident model when the session that was using it switches to another model. Staged — commits with Apply.'
           }),
           jsx(DropdownMenuSeparator, {}),
           jsx('div', { className: MENU_LABEL, children: 'Engine (apply reloads)' }),
@@ -431,48 +515,74 @@ function BasaltChip({ ctx }) {
             key: 'kv',
             icon: 'database',
             label: 'KV cache',
-            value: kvDisplay,
+            value: draft ? draft.kv : kvDisplay,
+            appliedValue: kvDisplay,
             options: kvOptions,
             onChange: pickKv,
             single: true,
             divider: true,
             disabled: loadInFlight || busy || configBusy,
-            title: 'KV cache precision for the model (int8 or nvfp4). Changing writes basalt_config.json and restarts Basalt.'
+            title: 'KV cache precision for the model (int8 or nvfp4). Staged — Apply & Reload writes basalt_config.json and restarts Basalt.'
           }),
           jsx(SelectRow, {
             key: 'slots',
             icon: 'layers',
             label: 'Slots',
-            value: slotsDisplay,
+            value: draft ? draft.slots : slotsDisplay,
+            appliedValue: slotsDisplay,
             options: slotOptions,
             onChange: pickSlots,
             single: true,
             divider: true,
             disabled: loadInFlight || busy || configBusy,
-            title: 'Parallel request slots (config max-running). Changing writes basalt_config.json and restarts Basalt.'
+            title: 'Parallel request slots (config max-running). Staged — Apply & Reload writes basalt_config.json and restarts Basalt.'
           }),
           ec.restart_required ? jsx('div', { className: NOTE, children: 'Config file differs from the running server — restart to apply.' }) : null,
           jsx(SelectRow, {
             key: 'ctx',
             icon: 'dashboard',
             label: 'Context',
-            value: ctxDisplay,
+            value: draft ? draft.ctx : ctxDisplay,
+            appliedValue: ctxDisplay,
             options: ctxOptions,
             onChange: pickCtx,
             divider: true,
             disabled: loadInFlight || busy || configBusy,
-            title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.'
+            title: 'Max context length for the model. Staged — Apply & Reload writes basalt_config.json and restarts Basalt.'
           }),
           jsx(SelectRow, {
             key: 'idle',
             icon: 'check',
             label: 'Idle unload',
-            value: idleDisplay,
+            value: draft ? draft.idle : idleDisplay,
+            appliedValue: idleDisplay,
             options: idleOptions,
             onChange: pickIdle,
             single: true,
             divider: true,
-            title: 'Idle auto-sleep: the engine releases VRAM after this many minutes without generation. Off disables it.'
+            title: 'Idle auto-sleep: the engine releases VRAM after this many minutes without generation. Off disables it. Staged — commits with Apply.'
+          }),
+          jsx('div', {
+            key: 'apply-row',
+            style: { padding: '6px 8px', borderTop: '1px solid rgba(127,127,127,0.18)', marginTop: 6 },
+            onPointerDown: (e) => { e.stopPropagation() },
+            children: jsx('button', {
+              type: 'button',
+              disabled: !pendingCount || applyBusy || loadInFlight || busy || configBusy,
+              onClick: (e) => { e.stopPropagation(); e.preventDefault(); applyAll() },
+              style: {
+                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, width: '100%',
+                padding: '5px 10px', borderRadius: 6, fontSize: 13, fontWeight: 600,
+                cursor: pendingCount ? 'pointer' : 'default', font: 'inherit', color: 'inherit',
+                border: pendingCount ? '1px solid rgba(34,197,94,0.65)' : '1px solid rgba(127,127,127,0.35)',
+                background: pendingCount ? 'rgba(34,197,94,0.20)' : 'rgba(127,127,127,0.08)',
+                opacity: applyBusy || loadInFlight || busy || configBusy ? 0.6 : 1
+              },
+              children: applyBusy ? 'Applying…'
+                : enginePending ? `Apply & reload${pendingCount ? ` · ${pendingCount} pending` : ''}`
+                : pendingCount ? `Apply${pendingCount ? ` · ${pendingCount} pending` : ''}`
+                : 'Apply'
+            })
           }),
           jsx('div', { className: MENU_LABEL, children: 'Models' }),
           ...(state.models || []).map((entry) => {
