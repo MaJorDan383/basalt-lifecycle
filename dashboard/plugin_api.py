@@ -39,11 +39,16 @@ def _module(filename: str):
     cached = sys.modules.get(name)
     if cached is not None and getattr(cached, "__file__", "") == str(path):
         return cached
-    spec = importlib.util.spec_from_loader(name, loader=None, origin=str(path))
-    mod = importlib.util.module_from_spec(spec)
-    mod.__file__ = str(path)
+    try:
+        spec = importlib.util.spec_from_loader(name, loader=None, origin=str(path))
+        mod = importlib.util.module_from_spec(spec)
+        mod.__file__ = str(path)
+        exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), mod.__dict__)
+    except Exception:  # noqa: BLE001
+        return None
+    # Cache only after a successful exec: a failed first load must not pin a
+    # half-initialized module for the rest of the process.
     sys.modules[name] = mod
-    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), mod.__dict__)
     return mod
 
 
@@ -159,8 +164,27 @@ def _model_entry(cfg):
     return None
 
 
+_EC_CACHE = {"at": 0.0, "value": None}
+_EC_CACHE_TTL = 4.0
+
+
 def _engine_config_summary(c, up=None):
-    """Current kv / max-context (config file) + what the live model supports."""
+    """Current kv / max-context (config file) + what the live model supports.
+
+    Cached for a few seconds: /status polls every 3s and the summary hits
+    /v1/models, /props and /metrics. A 4s TTL keeps the chip fresh after
+    actions without tripling the local request load.
+    """
+    now = time.monotonic()
+    if _EC_CACHE["value"] is not None and (now - _EC_CACHE["at"]) < _EC_CACHE_TTL:
+        return dict(_EC_CACHE["value"])
+    out = _engine_config_summary_fresh(c, up)
+    _EC_CACHE["at"] = now
+    _EC_CACHE["value"] = out
+    return dict(out)
+
+
+def _engine_config_summary_fresh(c, up=None):
     if up is None:
         try:
             up = c.is_up(_BASE)
@@ -604,9 +628,20 @@ def unload(body: dict = None):
 
 @router.post("/settings")
 def settings(body: dict = None):
-    patch = {k: v for k, v in (body or {}).items()
+    body = body or {}
+    patch = {k: v for k, v in body.items()
              if k in ("autostart", "unload_on_switch", "idle_minutes", "sync_models", "default_model")}
-    s = client.save_settings(_PLUGIN_DIR, patch)
+    for k in ("autostart", "unload_on_switch", "sync_models"):
+        if k in patch and not isinstance(patch[k], bool):
+            return {"ok": False, "error": f"{k} must be a boolean"}
+    if "idle_minutes" in patch:
+        try:
+            patch["idle_minutes"] = int(patch["idle_minutes"])
+        except Exception:  # noqa: BLE001
+            return {"ok": False, "error": "idle_minutes must be an integer"}
+        if not (0 <= patch["idle_minutes"] <= 120):
+            return {"ok": False, "error": "idle_minutes must be 0..120"}
+    s = client().save_settings(_PLUGIN_DIR, patch)
     return {"ok": True, "settings": s}
 
 
@@ -838,6 +873,13 @@ def _picker_tick2(seen, current, served):
 def _warm_now2(model):
     try:
         c = client()
+        # "Load on pick": when the toggle is off, picking a Basalt model must
+        # not grab VRAM — the first prompt still wakes it via the gateway hook.
+        try:
+            if c.load_settings(_PLUGIN_DIR).get("autostart", True) is False:
+                return
+        except Exception:  # noqa: BLE001
+            pass
         h = c.health(_BASE) or {}
         if h.get("loaded") and str(h.get("model") or "").strip().lower() in (
             str(model).strip().lower(), ""
@@ -893,7 +935,8 @@ def _start_picker_watcher2():
                 for m in targets:
                     _warm_now2(m)
                 try:
-                    unload_on_switch = client().load_settings(_PLUGIN_DIR).get("unload_on_switch", True)
+                    _s = client().load_settings(_PLUGIN_DIR)
+                    unload_on_switch = _s.get("unload_on_switch", True)
                 except Exception:  # noqa: BLE001
                     unload_on_switch = True
                 if unload_on_switch:

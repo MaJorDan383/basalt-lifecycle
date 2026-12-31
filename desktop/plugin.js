@@ -100,27 +100,20 @@ function BasaltFrame({ ctx }) {
   })
 }
 
-function SelectRow({ icon, label, value, options, onChange, disabled, title, paired, single, divider, sub }) {
-  // Two-line row: header (icon + label + current value) and pill buttons, one
-  // per option, active one highlighted. Plain <button>s (proven
-  // peripheral-vision pattern) — always pass children inside the props
-  // object, never as a bare third-array argument to jsx(), which the
-  // packaged Electron app silently drops. Each pill stopPropagation +
-  // preventDefault so the menu stays open while picking; onChange fires with
-  // the chosen value. `paired` (Context only) lays pills in fixed rows of
-  // two — first two on line one, the rest below, all sharing the same left
-  // indent. `single` renders icon + label + pills on ONE line (Idle unload,
-  // Slots — both fit in the menu width) so the popup stays short.
-  // `divider` draws the faint borderTop line above the row (every section
-  // except the first), matching the old KV subsection divider.
-  // `sub` renders a compact subsection directly under the main pills
-  // (KV cache under Context): smaller pills on a single indented line,
-  // same green active state.
+function SelectRow({ icon, label, value, options, onChange, disabled, title, single, divider }) {
+  // Pill-button row: plain <button>s (proven peripheral-vision pattern) —
+  // always pass children inside the props object, never as a bare
+  // third-array argument to jsx(), which the packaged Electron app silently
+  // drops. Each pill stopPropagation + preventDefault so the menu stays open
+  // while picking; onChange fires with the chosen value. `single` renders
+  // icon + label + pills on ONE line (every current row) so the popup stays
+  // short. `divider` draws the faint borderTop line above the row (every
+  // section except the first).
   const dividerStyle = divider
     ? { borderTop: '1px solid rgba(127,127,127,0.18)', marginTop: 6 }
     : {}
   const cur = String(value)
-  const pill = (o, compact) => {
+  const pill = (o) => {
     const on = String(o.value) === cur
     return jsx('button', {
       key: String(o.value),
@@ -128,7 +121,7 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
       'aria-pressed': on,
       onClick: (e) => { e.stopPropagation(); e.preventDefault(); if (!on) onChange(o.value) },
       style: {
-        fontSize: compact ? 11 : 12, padding: compact ? '1px 6px' : '2px 8px', borderRadius: 6, cursor: 'pointer',
+        fontSize: 12, padding: '2px 8px', borderRadius: 6, cursor: 'pointer',
         border: on ? '1px solid rgba(34,197,94,0.65)' : '1px solid rgba(127,127,127,0.45)',
         background: on ? 'rgba(34,197,94,0.25)' : 'rgba(127,127,127,0.10)',
         color: 'inherit', font: 'inherit',
@@ -137,68 +130,13 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
       children: o.label
     })
   }
-  let pillsChildren
-  if (paired) {
-    const PILL_PAIR = 2
-    const rows = []
-    for (let i = 0; i < options.length; i += PILL_PAIR) {
-      rows.push(jsx('div', {
-        key: `pills-${i / PILL_PAIR}`,
-        style: { display: 'flex', gap: 4, paddingLeft: 22, marginTop: i === 0 ? 0 : 4 },
-        children: options.slice(i, i + PILL_PAIR).map((o) => pill(o, false))
-      }))
-    }
-    pillsChildren = rows
-  } else {
-    pillsChildren = [
-      jsx('div', {
-        key: 'pills',
-        style: { display: 'flex', flexWrap: 'wrap', gap: 4, paddingLeft: 22 },
-        children: options.map((o) => pill(o, false))
-      })
-    ]
-  }
-  // Compact subsection (e.g. KV cache under Context): one indented line,
-  // label then small pills flowing flush left — no current-value readout,
-  // the active pill's green state carries it.
-  if (sub && Array.isArray(sub.options) && sub.options.length) {
-    const subCur = String(sub.value)
-    pillsChildren.push(jsx('div', {
-      key: 'sub',
-      title: sub.title,
-      style: {
-        display: 'flex', alignItems: 'center', gap: 6,
-        marginTop: 6, paddingTop: 4,
-        borderTop: '1px solid rgba(127,127,127,0.18)',
-        opacity: disabled ? 0.55 : 1, pointerEvents: disabled ? 'none' : 'auto'
-      },
-      children: [
-        jsx(Codicon, { key: 'ic', name: sub.icon || 'database', className: 'shrink-0 text-xs', style: { opacity: 0.7 } }),
-        jsx('span', { key: 'lb', style: { fontSize: 12, opacity: 0.7 }, children: sub.label }),
-        jsx('span', {
-          key: 'pills',
-          style: { display: 'flex', gap: 4 },
-          children: sub.options.map((o) => {
-            const on = String(o.value) === subCur
-            return jsx('button', {
-              key: String(o.value),
-              type: 'button',
-              'aria-pressed': on,
-              onClick: (e) => { e.stopPropagation(); e.preventDefault(); if (!on) sub.onChange(o.value) },
-              style: {
-                fontSize: 11, padding: '1px 6px', borderRadius: 6, cursor: 'pointer',
-                border: on ? '1px solid rgba(34,197,94,0.65)' : '1px solid rgba(127,127,127,0.45)',
-                background: on ? 'rgba(34,197,94,0.25)' : 'rgba(127,127,127,0.10)',
-                color: 'inherit', font: 'inherit',
-                fontWeight: on ? 600 : 400
-              },
-              children: o.label
-            })
-          })
-        })
-      ]
-    }))
-  }
+  const pillsChildren = [
+    jsx('div', {
+      key: 'pills',
+      style: { display: 'flex', flexWrap: 'wrap', gap: 4, paddingLeft: 22 },
+      children: options.map((o) => pill(o))
+    })
+  ]
   // Single-line mode: icon + label, then the pills flowing flush left
   // right after the label — no header row, no separate pill line, no
   // redundant current-value readout (the active pill's green state

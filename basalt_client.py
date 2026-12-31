@@ -113,21 +113,22 @@ def _find_tps(obj):
     """
     best = None
 
-    def walk(o):
+    def walk(o, in_prefill=False):
         nonlocal best
         if isinstance(o, dict):
             for k, v in o.items():
                 kl = str(k).lower()
-                if isinstance(v, (int, float)) and v > 0 and "prefill" not in kl and "prompt" not in kl and any(
+                child_prefill = in_prefill or "prefill" in kl or "prompt" in kl
+                if isinstance(v, (int, float)) and v > 0 and not child_prefill and any(
                     s in kl for s in ("predicted_per_second", "tokens_per_second", "tps", "decode_tps",
                                       "gen_tps", "tok_s", "decode_tok_s")
                 ):
                     if best is None or v > best:
                         best = float(v)
-                walk(v)
+                walk(v, child_prefill)
         elif isinstance(o, list):
             for x in o:
-                walk(x)
+                walk(x, in_prefill)
 
     walk(obj)
     return best
