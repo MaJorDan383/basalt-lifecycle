@@ -519,7 +519,6 @@ function BasaltChip({ ctx }) {
             value: ctxDisplay,
             options: ctxOptions,
             onChange: pickCtx,
-            paired: true,
             divider: true,
             disabled: loadInFlight || busy || configBusy,
             title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.'
