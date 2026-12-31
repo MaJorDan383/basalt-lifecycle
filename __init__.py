@@ -10,6 +10,7 @@ import importlib.util
 import logging
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -84,18 +85,21 @@ def _load_model_bg(client, base: str, model: str) -> None:
             deadline = time.time() + 300
             last_try = 0.0
             while time.time() < deadline:
-                if time.time() - last_try >= 10:
-                    try:
-                        client.load_model(base, model)
-                    except Exception:  # noqa: BLE001
-                        pass
-                    last_try = time.time()
+                # Health first: if the model became resident in the race
+                # window (server auto-load / another loader), don't issue
+                # a redundant /v1/load.
                 try:
                     h = client.health(base, 1.0) or {}
                 except Exception:  # noqa: BLE001
                     h = {}
                 if h.get("loaded"):
                     break
+                if time.time() - last_try >= 10:
+                    try:
+                        client.load_model(base, model)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    last_try = time.time()
                 time.sleep(2)
         finally:
             with _LOAD_IN_FLIGHT_LOCK:
