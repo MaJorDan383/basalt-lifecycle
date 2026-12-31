@@ -462,15 +462,7 @@ function BasaltChip({ ctx }) {
             onChange: pickCtx,
             paired: true,
             disabled: loadInFlight || busy || configBusy,
-            title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.',
-            sub: {
-              icon: 'database',
-              label: 'KV cache',
-              value: kvDisplay,
-              options: kvOptions,
-              onChange: pickKv,
-              title: 'KV cache precision for the model (int8 or nvfp4). Changing writes basalt_config.json and restarts Basalt.'
-            }
+            title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.'
           }),
           jsx(SelectRow, {
             key: 'slots',
@@ -482,6 +474,17 @@ function BasaltChip({ ctx }) {
             single: true,
             disabled: loadInFlight || busy || configBusy,
             title: 'Parallel request slots (config max-running). Changing writes basalt_config.json and restarts Basalt.'
+          }),
+          jsx(SelectRow, {
+            key: 'kv',
+            icon: 'database',
+            label: 'KV cache',
+            value: kvDisplay,
+            options: kvOptions,
+            onChange: pickKv,
+            single: true,
+            disabled: loadInFlight || busy || configBusy,
+            title: 'KV cache precision for the model (int8 or nvfp4). Changing writes basalt_config.json and restarts Basalt.'
           }),
           ec.restart_required ? jsx('div', { className: NOTE, children: 'Config file differs from the running server — restart to apply.' }) : null,
           jsx(DropdownMenuSeparator, {}),
