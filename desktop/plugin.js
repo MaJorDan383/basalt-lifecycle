@@ -380,43 +380,30 @@ function BasaltChip({ ctx }) {
             const rowResident = Boolean(entry.resident)
             const rowDisabled = loadInFlight || busy
             const rowBusy = rowResident ? busy : loadInFlight
-            // Two lines per model: the name line, then the Load/Unload pill
-            // indented below it (same 22px gutter as the pill rows) so the
-            // popup stays narrow. Both lines live in ONE column container —
-            // DropdownMenuItem may lay its direct children out in a single
-            // flex row, which would flatten the two lines side by side. The
-            // whole item selects; the pill is a styled span, not a nested
-            // button, so Radix owns the click.
+            // Unsloth theme: one line — icon, then the action word (Load /
+            // Unload / Loading… / Freeing VRAM…), then the muted truncated
+            // model name. No pill, no second line.
             return jsx(DropdownMenuItem, {
               key: `model-${entry.id}`,
               title: entry.id,
               disabled: rowDisabled,
               onSelect: () => { if (rowDisabled) return; if (rowResident) unload(); else load(entry.id) },
               children: [
-                jsx('div', {
-                  key: 'model-body',
-                  style: { display: 'flex', flexDirection: 'column', width: '100%', minWidth: 0 },
-                  children: [
-                    jsx('div', {
-                      key: 'name',
-                      style: { display: 'flex', alignItems: 'center', gap: 8 },
-                      children: [
-                        jsx(Codicon, { key: 'ic', name: rowBusy ? 'sync' : rowResident ? 'debug-stop' : 'play', spinning: Boolean(rowBusy), className: 'shrink-0 text-xs' }),
-                        jsx('span', { key: 'nm', title: entry.id, className: 'min-w-0 flex-1 truncate', children: shortModel(entry.id) })
-                      ]
-                    }),
-                    jsx('div', {
-                      key: 'action',
-                      style: { display: 'flex', paddingLeft: 22, paddingTop: 4 },
-                      children: [
-                        jsx('span', {
-                          className: 'rounded-md border px-2 py-0.5 text-xs font-medium',
-                          style: { borderColor: 'rgba(127,127,127,0.45)', background: 'rgba(127,127,127,0.08)' },
-                          children: rowBusy ? '…' : rowResident ? 'Unload' : 'Load'
-                        })
-                      ]
-                    })
-                  ]
+                jsx(Codicon, {
+                  name: rowBusy ? 'sync' : rowResident ? 'debug-stop' : 'play',
+                  spinning: Boolean(rowBusy),
+                  className: 'mr-2 text-xs'
+                }),
+                jsx('span', {
+                  className: 'font-medium',
+                  children: rowResident
+                    ? (busy ? 'Freeing VRAM…' : 'Unload')
+                    : (loadInFlight ? 'Loading…' : 'Load')
+                }),
+                jsx('span', {
+                  title: entry.id,
+                  className: 'ml-2 truncate text-muted-foreground',
+                  children: shortModel(entry.id)
                 })
               ]
             })
@@ -433,7 +420,7 @@ function BasaltChip({ ctx }) {
             title: 'Idle auto-sleep: the engine releases VRAM after this many minutes without generation. Off disables it.'
           }),
           jsx(DropdownMenuSeparator, {}),
-          jsx('div', { className: MENU_LABEL, children: 'Engine (restart applies)' }),
+          jsx('div', { className: MENU_LABEL, children: 'Engine (apply reloads)' }),
           jsx(SelectRow, {
             key: 'kv',
             icon: 'database',
