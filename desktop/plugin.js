@@ -466,12 +466,11 @@ function BasaltChip({ ctx }) {
           jsx(SelectRow, {
             key: 'autostart',
             icon: 'play',
-            label: 'Autostart',
+            label: 'Load on pick',
             value: String(autostart),
             options: onOffOptions,
             onChange: pickToggle('autostart', autostart),
             single: true,
-            divider: true,
             title: 'Load the engine when a Basalt model is picked in the Hermes model picker.'
           }),
           jsx(SelectRow, {
