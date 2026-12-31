@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -782,6 +783,88 @@ def set_engine_config(body: dict = None):
         "basalt-restart",
     )
     return {"ok": True, "changed": True, "restart": True}
+
+
+# ── update check: Basalt fork (GitHub releases) + model in use (pack on disk) ──
+
+_GH_LATEST = "https://api.github.com/repos/FahadAlAlawi/basalt-RTX40/releases/latest"
+
+
+def _version_key(tag: str):
+    """'Basalt-RTX40-v0.3.20' -> (0, 3, 20); unparseable -> () (never > anything)."""
+    m = re.search(r"v(\d+)(?:\.(\d+))?(?:\.(\d+))?", str(tag or ""))
+    if not m:
+        return ()
+    return tuple(int(x or 0) for x in m.groups())
+
+
+def _check_updates():
+    c = client()
+    out: dict[str, Any] = {"ok": True, "engine": {}, "model": {}}
+    # Engine: current from /metrics.engine.engine, latest from GitHub.
+    current = ""
+    try:
+        st, mj = c._req(f"{_BASE}/metrics", "GET", None, 4.0)
+        if st == 200 and isinstance(mj, dict):
+            current = str(((mj.get("engine") or {}).get("engine") or "")).strip()
+    except Exception:  # noqa: BLE001
+        pass
+    latest = ""
+    url = ""
+    try:
+        import urllib.request
+        req = urllib.request.Request(
+            _GH_LATEST,
+            headers={"User-Agent": "hermes-basalt-lifecycle",
+                     "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            rel = json.loads(r.read().decode("utf-8", "replace"))
+        latest = str(rel.get("tag_name") or "").strip()
+        url = str(rel.get("html_url") or "").strip()
+    except Exception as e:  # noqa: BLE001
+        out["engine_error"] = str(e)[:200]
+    out["engine"] = {
+        "current": current, "latest": latest, "url": url,
+        "update": bool(latest and current and _version_key(latest) > _version_key(current)),
+    }
+    # Model in use: resident alias + configured pack vs packs on disk.
+    resident = ""
+    try:
+        h = c.health(_BASE) or {}
+        resident = str(h.get("model") or "").strip()
+    except Exception:  # noqa: BLE001
+        pass
+    pack = ""
+    try:
+        cfg, _p = _read_engine_config()
+        entry = _model_entry(cfg)
+        if isinstance(entry, dict):
+            pack = str(entry.get("model") or "").strip()
+    except Exception:  # noqa: BLE001
+        pass
+    on_disk = []
+    try:
+        d, _exe = launcher().find_engine()
+        if d:
+            for f in sorted(Path(d, "models").glob("*.basalt")):
+                try:
+                    on_disk.append({"id": f.stem, "file": f.name, "bytes": f.stat().st_size})
+                except OSError:
+                    pass
+    except Exception:  # noqa: BLE001
+        pass
+    pack_stem = Path(pack).stem.lower() if pack else ""
+    others = [x for x in on_disk if x["id"].lower() != pack_stem]
+    out["model"] = {
+        "resident": resident, "pack": pack, "packs_on_disk": len(on_disk),
+        "other_packs": [x["id"] for x in others], "update": bool(others),
+    }
+    return out
+
+
+@router.post("/updates")
+def check_updates(body: dict = None):
+    return _check_updates()
 
 
 # ── picker selection watch (state.db) — proven Unsloth pattern ──────────────

@@ -228,6 +228,8 @@ function BasaltChip({ ctx }) {
   const [busyLoad, setBusyLoad] = useState(false)
   const [configBusy, setConfigBusy] = useState(false)
   const [applyBusy, setApplyBusy] = useState(false)
+  const [updateBusy, setUpdateBusy] = useState(false)
+  const [updateNote, setUpdateNote] = useState('')
   const [draft, setDraft] = useState(null)
   const [notice, setNotice] = useState('')
   const timerRef = useRef(null)
@@ -413,6 +415,26 @@ function BasaltChip({ ctx }) {
       refetchSoon()
     })
   }
+  const checkUpdates = () => {
+    if (updateBusy) return
+    setUpdateBusy(true); setUpdateNote('')
+    ctx.rest('/updates', { method: 'POST', timeoutMs: 30000 })
+      .then((r) => {
+        if (!aliveRef.current) return
+        setUpdateBusy(false)
+        if (!r || r.ok === false) { setUpdateNote('Update check failed'); return }
+        const e = r.engine || {}
+        const m = r.model || {}
+        const eng = e.update ? `Basalt ${e.latest} available (running ${e.current || '?'})`
+          : e.latest ? `Basalt ${e.current || e.latest} — up to date`
+          : 'Basalt version unknown'
+        const mod = m.update ? `${m.other_packs ? m.other_packs.length : 0} other pack(s) on disk`
+          : m.packs_on_disk ? `Model: ${shortModel(m.resident || m.pack || '')} — current`
+          : 'Model: no packs found'
+        setUpdateNote(`${eng} · ${mod}`)
+      })
+      .catch(() => { if (aliveRef.current) { setUpdateBusy(false); setUpdateNote('Update check failed') } })
+  }
   const onOffOptions = [
     { value: 'true', label: 'on' },
     { value: 'false', label: 'off' }
@@ -590,6 +612,7 @@ function BasaltChip({ ctx }) {
             divider: true,
             title: 'Idle auto-sleep: the engine releases VRAM after this many minutes without generation. Off disables it. Staged — commits with Apply.'
           }),
+          jsx(DropdownMenuSeparator, {}),
           jsx('div', { className: MENU_LABEL, children: 'Models' }),
           ...(state.models || []).map((entry) => {
             const rowResident = Boolean(entry.resident)
@@ -626,7 +649,29 @@ function BasaltChip({ ctx }) {
           !(state.models || []).length ? jsx('div', { className: NOTE, children: up ? 'No models found.' : 'Basalt off — Load starts the engine.' }) : null,
           progressNote ? jsx('div', { className: NOTE, children: progressNote }) : null,
           notice ? jsx('div', { className: NOTE, children: notice }) : null,
-          !notice && serverBusy.phase === 'error' && serverBusy.error ? jsx('div', { className: NOTE, children: serverBusy.error }) : null
+          !notice && serverBusy.phase === 'error' && serverBusy.error ? jsx('div', { className: NOTE, children: serverBusy.error }) : null,
+          jsx('div', {
+            key: 'updates-row',
+            style: { padding: '6px 8px', borderTop: '1px solid rgba(127,127,127,0.18)', marginTop: 6 },
+            onPointerDown: (e) => { e.stopPropagation() },
+            children: [
+              jsx('button', {
+                type: 'button',
+                disabled: updateBusy,
+                onClick: (e) => { e.stopPropagation(); e.preventDefault(); checkUpdates() },
+                style: {
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, width: '100%',
+                  padding: '5px 10px', borderRadius: 6, fontSize: 13, fontWeight: 600,
+                  cursor: updateBusy ? 'default' : 'pointer', font: 'inherit', color: 'inherit',
+                  border: '1px solid rgba(127,127,127,0.3)',
+                  background: 'rgba(127,127,127,0.06)',
+                  opacity: updateBusy ? 0.6 : 1
+                },
+                children: updateBusy ? 'Checking…' : 'Check for updates'
+              }),
+              updateNote ? jsx('div', { className: NOTE, style: { paddingTop: 4 }, children: updateNote }) : null
+            ]
+          })
         ]
       })
     ]
