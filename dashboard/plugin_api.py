@@ -126,6 +126,7 @@ _ENGINE_CONFIG_NAME = "basalt_config.json"
 _CONTEXT_OPTIONS = [65536, 131072, 262144, 524288]
 _KV_ORDER = ["int8", "nvfp4", "fp8", "fp16"]
 _SLOT_OPTIONS = [1, 2, 3, 4]                        # config "max-running"; engine allows 1..64
+_SPEC_OPTIONS = [0, 8, 16]                          # config "spec"; 0 = speculative decode off
 _VISION_OPTIONS = ["dynamic", "off"]             # --vision modes (cpu + GPU-number modes omitted)
 
 
@@ -172,6 +173,8 @@ def _engine_config_summary(c, up=None):
         "max_context": None,
         "slots": 1,
         "slot_options": list(_SLOT_OPTIONS),
+        "spec": None,
+        "spec_options": list(_SPEC_OPTIONS),
         "vision": "",
         "vision_options": list(_VISION_OPTIONS),
         "kv_supported": [],
@@ -195,6 +198,10 @@ def _engine_config_summary(c, up=None):
             out["slots"] = int(entry.get("max-running") or 1)
         except Exception:  # noqa: BLE001
             out["slots"] = 1
+        try:
+            out["spec"] = int(entry.get("spec"))
+        except Exception:  # noqa: BLE001
+            out["spec"] = None
     try:
         if up:
             info = c.models_info(_BASE)
@@ -580,6 +587,7 @@ def set_engine_config(body: dict = None):
     kv = body.get("kv")
     max_ctx = body.get("max_context")
     slots = body.get("slots")
+    spec = body.get("spec")
     vision = body.get("vision")
     if kv is not None:
         kv = str(kv).strip().lower()
@@ -601,6 +609,13 @@ def set_engine_config(body: dict = None):
             return {"ok": False, "error": "slots must be an integer"}
         if slots not in _SLOT_OPTIONS:
             return {"ok": False, "error": f"slots must be one of {', '.join(str(x) for x in _SLOT_OPTIONS)}"}
+    if spec is not None:
+        try:
+            spec = int(spec)
+        except Exception:  # noqa: BLE001
+            return {"ok": False, "error": "spec must be an integer"}
+        if spec not in _SPEC_OPTIONS:
+            return {"ok": False, "error": f"spec must be one of {', '.join(str(x) for x in _SPEC_OPTIONS)}"}
     if vision is not None:
         vision = str(vision).strip().lower()
         if vision not in _VISION_OPTIONS:
@@ -624,6 +639,14 @@ def set_engine_config(body: dict = None):
                 cur_slots = 1
             if cur_slots != slots:
                 entry["max-running"] = slots
+                changed = True
+        if spec is not None:
+            try:
+                cur_spec = int(entry.get("spec"))
+            except Exception:  # noqa: BLE001
+                cur_spec = None
+            if cur_spec != spec:
+                entry["spec"] = spec
                 changed = True
         if vision is not None and str(entry.get("vision") or "").lower() != vision:
             entry["vision"] = vision
@@ -827,8 +850,13 @@ def _start_picker_watcher2():
                     _picker_seen.update(nxt)
                 for m in targets:
                     _warm_now2(m)
-                for m in unloads:
-                    _unload_now2(m, current or {}, served)
+                try:
+                    unload_on_switch = client().load_settings(_PLUGIN_DIR).get("unload_on_switch", True)
+                except Exception:  # noqa: BLE001
+                    unload_on_switch = True
+                if unload_on_switch:
+                    for m in unloads:
+                        _unload_now2(m, current or {}, served)
                 time.sleep(_PICKER_WATCH_S)
             except Exception:
                 time.sleep(_PICKER_WATCH_S)

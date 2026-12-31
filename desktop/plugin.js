@@ -347,10 +347,21 @@ function BasaltChip({ ctx }) {
       .then(() => status.refetch()).catch(() => {})
   }
 
+  const saveSetting = (key, value) => {
+    ctx.rest('/settings', { method: 'POST', body: { [key]: value } })
+      .then(() => status.refetch()).catch(() => {})
+  }
+
   const pickIdle = (v) => {
     const n = Number(v)
     if (!Number.isFinite(n) || n === idleMin) return
     saveIdle(n)
+  }
+
+  const pickToggle = (key, current) => (v) => {
+    const b = v === 'true'
+    if (b === current) return
+    saveSetting(key, b)
   }
 
   const setEngineConfig = (patch) => {
@@ -381,6 +392,19 @@ function BasaltChip({ ctx }) {
     if (loadInFlight || busy || configBusy || !Number.isFinite(n) || n === slotsNow) return
     setEngineConfig({ slots: n })
   }
+  const specOpts = (ec.spec_options && ec.spec_options.length) ? ec.spec_options : [0, 8, 16]
+  const specNow = Number.isFinite(Number(ec.spec)) ? Number(ec.spec) : null
+  const specOptions = specOpts.map((n) => ({ value: String(n), label: n === 0 ? 'off' : String(n) }))
+  const specDisplay = specNow === null ? '' : String(specNow)
+  const pickSpec = (v) => {
+    const n = Number(v)
+    if (loadInFlight || busy || configBusy || !Number.isFinite(n) || n === specNow) return
+    setEngineConfig({ spec: n })
+  }
+  const onOffOptions = [
+    { value: 'true', label: 'on' },
+    { value: 'false', label: 'off' }
+  ]
 
   // Hermes model-picker auto-load: a Basalt pick becomes a Load + sidebar open.
   useEffect(() => {
@@ -451,6 +475,26 @@ function BasaltChip({ ctx }) {
             single: true,
             title: 'Idle auto-sleep: the engine releases VRAM after this many minutes without generation. Off disables it.'
           }),
+          jsx(SelectRow, {
+            key: 'autostart',
+            icon: 'play',
+            label: 'Autostart',
+            value: String(autostart),
+            options: onOffOptions,
+            onChange: pickToggle('autostart', autostart),
+            single: true,
+            title: 'Load the engine when a Basalt model is picked in the Hermes model picker.'
+          }),
+          jsx(SelectRow, {
+            key: 'unload_on_switch',
+            icon: 'debug-stop',
+            label: 'Unload on switch',
+            value: String(state.unload_on_switch !== false),
+            options: onOffOptions,
+            onChange: pickToggle('unload_on_switch', state.unload_on_switch !== false),
+            single: true,
+            title: 'Unload the resident model when the session that was using it switches to another model.'
+          }),
           jsx(DropdownMenuSeparator, {}),
           jsx('div', { className: MENU_LABEL, children: 'Engine (apply reloads)' }),
           jsx(SelectRow, {
@@ -474,6 +518,17 @@ function BasaltChip({ ctx }) {
             single: true,
             disabled: loadInFlight || busy || configBusy,
             title: 'KV cache precision for the model (int8 or nvfp4). Changing writes basalt_config.json and restarts Basalt.'
+          }),
+          jsx(SelectRow, {
+            key: 'spec',
+            icon: 'zap',
+            label: 'Spec decode',
+            value: specDisplay,
+            options: specOptions,
+            onChange: pickSpec,
+            single: true,
+            disabled: loadInFlight || busy || configBusy,
+            title: 'Speculative draft length (config spec). 0 disables speculative decode. Changing writes basalt_config.json and restarts Basalt.'
           }),
           ec.restart_required ? jsx('div', { className: NOTE, children: 'Config file differs from the running server — restart to apply.' }) : null,
           jsx(DropdownMenuSeparator, {}),

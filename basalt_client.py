@@ -104,7 +104,13 @@ def props(base=DEFAULT_BASE):
 
 
 def _find_tps(obj):
-    """Recursively pull the largest plausible decode t/s from /metrics or /slots."""
+    """Largest plausible DECODE t/s from /slots or /metrics.
+
+    Decode rates only: per-slot `tok_s` and `live.tok_s` are generation
+    rates. Prefill figures (`prefill_tok_s_mean` etc.) are excluded by key
+    name — they run an order of magnitude faster and would otherwise win
+    the max and masquerade as decode speed in the chip.
+    """
     best = None
 
     def walk(o):
@@ -112,7 +118,7 @@ def _find_tps(obj):
         if isinstance(o, dict):
             for k, v in o.items():
                 kl = str(k).lower()
-                if isinstance(v, (int, float)) and v > 0 and any(
+                if isinstance(v, (int, float)) and v > 0 and "prefill" not in kl and "prompt" not in kl and any(
                     s in kl for s in ("predicted_per_second", "tokens_per_second", "tps", "decode_tps",
                                       "gen_tps", "tok_s", "decode_tok_s")
                 ):
