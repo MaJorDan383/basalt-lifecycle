@@ -539,7 +539,8 @@ def status():
     if c is None:
         return {"ok": True, "server_up": False, "base_url": _BASE, "loaded": [],
                 "model": "", "configured_model_id": "", "engine_loading": False,
-                "models": [], "served_ids": [], "tps": None, "busy": _busy_snapshot(),
+                "models": [], "served_ids": [], "tps": None, "prefill_tps": None,
+                "tps_phase": None, "busy": _busy_snapshot(),
                 "default_model": "", "configured_model": "", "autostart": True,
                 "unload_on_switch": True, "idle_minutes": 15, "can_unload": False,
                 "health": {}, "engine_config": {}}
@@ -548,10 +549,15 @@ def status():
     up = bool(h)
     ids = c.list_models(_BASE) if up else []
     tps = None
+    prefill_tps = None
+    tps_phase = None
     try:
-        tps = (c.metrics(_BASE) or {}).get("tps")
+        mt = c.metrics(_BASE) or {}
+        tps = mt.get("tps")
+        prefill_tps = mt.get("prefill_tps")
+        tps_phase = mt.get("phase")
     except Exception:  # noqa: BLE001
-        tps = None
+        pass
     disk = []
     try:
         d, _exe = launcher().find_engine()
@@ -603,6 +609,8 @@ def status():
         "models": disk,
         "served_ids": ids,
         "tps": tps,
+        "prefill_tps": prefill_tps,
+        "tps_phase": tps_phase,
         "busy": _busy_snapshot(),
         "default_model": s.get("default_model") or (disk[0]["id"] if disk else ""),
         "configured_model": s.get("default_model", ""),

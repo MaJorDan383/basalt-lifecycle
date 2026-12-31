@@ -68,8 +68,14 @@ function label(state) {
   if (!state.server_up) return 'Basalt off'
   const m = state.loaded && state.loaded[0]
   if (m) {
-    const tps = typeof state.tps === 'number' && state.tps > 0 ? ` ${Math.round(state.tps)}t/s` : ''
-    return `Basalt ${family(m)}${tps}`
+    // Decode speed wins while generating; otherwise show the prefill rate.
+    // Suffix marks the phase: D = decoding, P = prefilling.
+    const speed = typeof state.tps === 'number' && state.tps > 0
+      ? ` ${Math.round(state.tps)}t/s D`
+      : typeof state.prefill_tps === 'number' && state.prefill_tps > 0
+        ? ` ${Math.round(state.prefill_tps)}t/s P`
+        : ''
+    return `Basalt ${family(m)}${speed}`
   }
   return 'Basalt idle'
 }
@@ -473,7 +479,7 @@ function BasaltChip({ ctx }) {
         children: jsx('button', {
           type: 'button',
           style: chipTint || undefined,
-          title: resident && model ? `${model}${state.tps ? ` · ${Math.round(state.tps)} t/s` : ''}` : label(state),
+          title: resident && model ? `${model}${typeof state.tps === 'number' && state.tps > 0 ? ` · ${Math.round(state.tps)} t/s D` : typeof state.prefill_tps === 'number' && state.prefill_tps > 0 ? ` · ${Math.round(state.prefill_tps)} t/s P` : ''}` : label(state),
           className: cn('hermes-basalt-chip inline-flex h-full items-center gap-1 px-1.5 text-[0.6875rem] text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover) hover:text-foreground',
             up && resident && 'hermes-basalt-chip-hot', !up && 'hermes-basalt-chip-off'),
           children: [

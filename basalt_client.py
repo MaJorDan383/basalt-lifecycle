@@ -134,6 +134,35 @@ def _find_tps(obj):
     return best
 
 
+def _find_prefill_tps(obj):
+    """Largest plausible PREFILL (prompt-processing) t/s from /slots or /metrics.
+
+    Mirror of _find_tps, but only rates inside a prefill/prompt subtree (or
+    whose key names prefill/prompt, e.g. `prefill_tok_s_mean`) count — those
+    run an order of magnitude faster than decode and are shown with a P.
+    """
+    best = None
+
+    def walk(o, in_prefill=False):
+        nonlocal best
+        if isinstance(o, dict):
+            for k, v in o.items():
+                kl = str(k).lower()
+                child_prefill = in_prefill or "prefill" in kl or "prompt" in kl
+                if isinstance(v, (int, float)) and v > 0 and child_prefill and any(
+                    s in kl for s in ("tok_s", "tps", "per_second", "rate")
+                ):
+                    if best is None or v > best:
+                        best = float(v)
+                walk(v, child_prefill)
+        elif isinstance(o, list):
+            for x in o:
+                walk(x, in_prefill)
+
+    walk(obj)
+    return best
+
+
 def slots(base=DEFAULT_BASE):
     """GET /slots payload (list of slot dicts) or []."""
     st, j = _req(f"{api_root(base)}/slots", "GET", None, 3.0)
@@ -141,19 +170,30 @@ def slots(base=DEFAULT_BASE):
 
 
 def metrics(base=DEFAULT_BASE):
-    """Best-effort {tps, model, loaded}; never raises. Current per-slot tok_s first
-    (live), then /metrics figures (history/best)."""
+    """Best-effort {tps, prefill_tps, phase, model, loaded}; never raises.
+
+    Current per-slot rates first (live), then /metrics figures (history/best).
+    `tps` is decode, `prefill_tps` is prompt processing; `phase` is 'decode'
+    when a decode rate is live, else 'prefill' when only prefill is present.
+    """
     root = api_root(base)
     h = health(base, 1.2) or {}
     tps = None
+    prefill_tps = None
     sl = slots(base)
     if sl:
         tps = _find_tps(sl)
-    if tps is None:
+        prefill_tps = _find_prefill_tps(sl)
+    if tps is None or prefill_tps is None:
         st, j = _req(f"{root}/metrics", "GET", None, 4.0)
         if st == 200:
-            tps = _find_tps(j)
-    return {"tps": tps, "model": h.get("model"), "loaded": h.get("loaded"), "health": h}
+            if tps is None:
+                tps = _find_tps(j)
+            if prefill_tps is None:
+                prefill_tps = _find_prefill_tps(j)
+    phase = "decode" if tps else ("prefill" if prefill_tps else None)
+    return {"tps": tps, "prefill_tps": prefill_tps, "phase": phase,
+            "model": h.get("model"), "loaded": h.get("loaded"), "health": h}
 
 
 def load_model(base, model):
