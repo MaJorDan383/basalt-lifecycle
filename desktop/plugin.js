@@ -795,9 +795,9 @@ export default {
       title: 'Basalt',
       data: {
         placement: 'right',
-        dock: { pane: 'workspace', pos: 'right' },
-        width: '520px',
-        minWidth: '380px',
+        dock: { pane: 'workspace', pos: 'left' },
+        width: '360px',
+        minWidth: '300px',
         collapsible: true
       },
       render: () => jsx(BasaltFrame, { ctx })
