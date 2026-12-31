@@ -882,8 +882,9 @@ def webui():
     if "<base" not in html.lower():
         base = f'<base href="{_BASE}/">'
         if "<head" in html.lower():
-            idx = html.lower().index("<head") + 5
-            html = html[:idx] + base + html[idx:]
+            # Insert AFTER the head start tag's closing '>', not inside it.
+            head_end = html.index(">", html.lower().index("<head")) + 1
+            html = html[:head_end] + base + html[head_end:]
         else:
             html = base + html
     # Debug reporter: forward script/resource errors and post-load DOM state
@@ -899,8 +900,8 @@ def webui():
         "scripts:document.querySelectorAll('script').length,styles:document.querySelectorAll('link[rel=stylesheet]').length,"
         "buttons:document.querySelectorAll('button').length,inputs:document.querySelectorAll('input,textarea').length,localStorage:ls})},1200)})})();</script>")
     if "<head" in html.lower():
-        idx = html.lower().index("<head") + 5
-        html = html[:idx] + reporter + html[idx:]
+        head_end = html.index(">", html.lower().index("<head")) + 1
+        html = html[:head_end] + reporter + html[head_end:]
     else:
         html = reporter + html
     return {"ok": True, "html": html}
