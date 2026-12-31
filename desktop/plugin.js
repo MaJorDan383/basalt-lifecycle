@@ -375,6 +375,50 @@ function BasaltChip({ ctx }) {
         align: 'end',
         className: 'w-72',
         children: [
+          jsx(SelectRow, {
+            key: 'idle',
+            icon: 'check',
+            label: 'Idle unload',
+            value: idleDisplay,
+            options: idleOptions,
+            onChange: pickIdle,
+            title: 'Idle auto-sleep: the engine releases VRAM after this many minutes without generation. Off disables it.'
+          }),
+          jsx(DropdownMenuSeparator, {}),
+          jsx('div', { className: MENU_LABEL, children: 'Engine (apply reloads)' }),
+          jsx(SelectRow, {
+            key: 'ctx',
+            icon: 'dashboard',
+            label: 'Context',
+            value: ctxDisplay,
+            options: ctxOptions,
+            onChange: pickCtx,
+            paired: true,
+            disabled: loadInFlight || busy || configBusy,
+            title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.'
+          }),
+          jsx(SelectRow, {
+            key: 'kv',
+            icon: 'database',
+            label: 'KV cache',
+            value: kvDisplay,
+            options: kvOptions,
+            onChange: pickKv,
+            disabled: loadInFlight || busy || configBusy,
+            title: 'KV cache precision for the model (int8 or nvfp4). Changing writes basalt_config.json and restarts Basalt.'
+          }),
+          jsx(SelectRow, {
+            key: 'slots',
+            icon: 'layers',
+            label: 'Slots',
+            value: slotsDisplay,
+            options: slotOptions,
+            onChange: pickSlots,
+            disabled: loadInFlight || busy || configBusy,
+            title: 'Parallel request slots (config max-running). Changing writes basalt_config.json and restarts Basalt.'
+          }),
+          ec.restart_required ? jsx('div', { className: NOTE, children: 'Config file differs from the running server — restart to apply.' }) : null,
+          jsx(DropdownMenuSeparator, {}),
           jsx('div', { className: MENU_LABEL, children: 'Models' }),
           ...(state.models || []).map((entry) => {
             const rowResident = Boolean(entry.resident)
@@ -409,50 +453,6 @@ function BasaltChip({ ctx }) {
             })
           }),
           !(state.models || []).length ? jsx('div', { className: NOTE, children: up ? 'No models found.' : 'Basalt off — Load starts the engine.' }) : null,
-          jsx(DropdownMenuSeparator, {}),
-          jsx(SelectRow, {
-            key: 'idle',
-            icon: 'check',
-            label: 'Idle unload',
-            value: idleDisplay,
-            options: idleOptions,
-            onChange: pickIdle,
-            title: 'Idle auto-sleep: the engine releases VRAM after this many minutes without generation. Off disables it.'
-          }),
-          jsx(DropdownMenuSeparator, {}),
-          jsx('div', { className: MENU_LABEL, children: 'Engine (apply reloads)' }),
-          jsx(SelectRow, {
-            key: 'kv',
-            icon: 'database',
-            label: 'KV cache',
-            value: kvDisplay,
-            options: kvOptions,
-            onChange: pickKv,
-            disabled: loadInFlight || busy || configBusy,
-            title: 'KV cache precision for the model (int8 or nvfp4). Changing writes basalt_config.json and restarts Basalt.'
-          }),
-          jsx(SelectRow, {
-            key: 'ctx',
-            icon: 'dashboard',
-            label: 'Context',
-            value: ctxDisplay,
-            options: ctxOptions,
-            onChange: pickCtx,
-            paired: true,
-            disabled: loadInFlight || busy || configBusy,
-            title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.'
-          }),
-          jsx(SelectRow, {
-            key: 'slots',
-            icon: 'layers',
-            label: 'Slots',
-            value: slotsDisplay,
-            options: slotOptions,
-            onChange: pickSlots,
-            disabled: loadInFlight || busy || configBusy,
-            title: 'Parallel request slots (config max-running). Changing writes basalt_config.json and restarts Basalt.'
-          }),
-          ec.restart_required ? jsx('div', { className: NOTE, children: 'Config file differs from the running server — restart to apply.' }) : null,
           progressNote ? jsx('div', { className: NOTE, children: progressNote }) : null,
           notice ? jsx('div', { className: NOTE, children: notice }) : null,
           !notice && serverBusy.phase === 'error' && serverBusy.error ? jsx('div', { className: NOTE, children: serverBusy.error }) : null
