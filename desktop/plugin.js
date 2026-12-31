@@ -25,7 +25,7 @@ import { jsx } from 'react/jsx-runtime'
 
 const {
   cn, Codicon, DropdownMenu, DropdownMenuContent, DropdownMenuItem,
-  DropdownMenuSeparator, DropdownMenuTrigger, SandboxedFrame,
+  DropdownMenuSeparator, DropdownMenuTrigger,
   ROUTES_AREA, SIDEBAR_NAV_AREA, useQuery, useValue, host
 } = sdk
 
@@ -83,17 +83,22 @@ function label(state) {
 }
 
 function BasaltFrame({ ctx }) {
-  // First-party trusted loopback page that calls its own /v1 + /api, so the frame
-  // needs same-origin (unlike an untrusted postMessage bridge). Loopback-only, no key.
+  // First-party trusted loopback page that calls its own /v1 + /api, so the
+  // frame needs same-origin (unlike an untrusted postMessage bridge).
+  // Loopback-only, no key. Plain iframe, NOT SandboxedFrame: the SDK's HQ
+  // allowlist drops allow-same-origin (it only re-adds it for https: via
+  // siteOrigin), leaving an opaque origin where i18n.js's unguarded
+  // localStorage.getItem throws at load and the whole UI stays white.
   return jsx('div', {
     style: { width: '100%', height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 },
     children: [
-      jsx(SandboxedFrame, {
+      jsx('iframe', {
         key: 'basalt-webui',
         src: BASALT_URL,
         title: 'Basalt',
         sandbox: 'allow-scripts allow-same-origin allow-forms allow-downloads',
-        style: { flex: 1, width: '100%', border: 'none', display: 'block', background: 'transparent' }
+        referrerPolicy: 'no-referrer',
+        style: { flex: 1, width: '100%', height: '100%', border: 'none', display: 'block', background: 'transparent' }
       }),
       jsx('div', {
         key: 'bar',
