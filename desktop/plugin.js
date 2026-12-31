@@ -488,18 +488,6 @@ function BasaltChip({ ctx }) {
           jsx(DropdownMenuSeparator, {}),
           jsx('div', { className: MENU_LABEL, children: 'Engine (apply reloads)' }),
           jsx(SelectRow, {
-            key: 'slots',
-            icon: 'layers',
-            label: 'Slots',
-            value: slotsDisplay,
-            options: slotOptions,
-            onChange: pickSlots,
-            single: true,
-            divider: true,
-            disabled: loadInFlight || busy || configBusy,
-            title: 'Parallel request slots (config max-running). Changing writes basalt_config.json and restarts Basalt.'
-          }),
-          jsx(SelectRow, {
             key: 'kv',
             icon: 'database',
             label: 'KV cache',
@@ -510,6 +498,18 @@ function BasaltChip({ ctx }) {
             divider: true,
             disabled: loadInFlight || busy || configBusy,
             title: 'KV cache precision for the model (int8 or nvfp4). Changing writes basalt_config.json and restarts Basalt.'
+          }),
+          jsx(SelectRow, {
+            key: 'slots',
+            icon: 'layers',
+            label: 'Slots',
+            value: slotsDisplay,
+            options: slotOptions,
+            onChange: pickSlots,
+            single: true,
+            divider: true,
+            disabled: loadInFlight || busy || configBusy,
+            title: 'Parallel request slots (config max-running). Changing writes basalt_config.json and restarts Basalt.'
           }),
           ec.restart_required ? jsx('div', { className: NOTE, children: 'Config file differs from the running server — restart to apply.' }) : null,
           jsx(SelectRow, {
