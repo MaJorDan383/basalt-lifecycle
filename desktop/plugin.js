@@ -98,7 +98,12 @@ function BasaltFrame({ ctx }) {
   const aliveRef = useRef(true)
   useEffect(() => {
     aliveRef.current = true
-    return () => { aliveRef.current = false }
+    const onMsg = (e) => {
+      const d = e && e.data
+      if (d && d.__basalt) console.error('[basalt-frame]', JSON.stringify(d))
+    }
+    window.addEventListener('message', onMsg)
+    return () => { aliveRef.current = false; window.removeEventListener('message', onMsg) }
   }, [])
   useEffect(() => {
     if (typeof ctx.rest !== 'function') { setError('no ctx.rest'); return }

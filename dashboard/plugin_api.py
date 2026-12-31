@@ -886,6 +886,23 @@ def webui():
             html = html[:idx] + base + html[idx:]
         else:
             html = base + html
+    # Debug reporter: forward script/resource errors and post-load DOM state
+    # to the parent frame, which logs them to desktop.log via console.error.
+    reporter = ("<script>(function(){"
+        "var send=function(d){try{parent.postMessage(Object.assign({__basalt:1},d),'*')}catch(e){}};"
+        "window.addEventListener('error',function(e){"
+        "send({kind:'error',message:e.message||'',file:(e.filename||'').split('/').pop(),line:e.lineno||0,resource:e.target&&e.target.tagName?(e.target.tagName+':'+(e.target.src||e.target.href||'')):''})},true);"
+        "window.addEventListener('unhandledrejection',function(e){send({kind:'rejection',message:String(e.reason&&e.reason.message||e.reason)})});"
+        "window.addEventListener('DOMContentLoaded',function(){setTimeout(function(){"
+        "var ls='?';try{localStorage.setItem('__basalt_probe','1');ls=localStorage.getItem('__basalt_probe')==='1'?'ok':'mismatch'}catch(err){ls='ERR:'+err.message}"
+        "send({kind:'state',readyState:document.readyState,bodyChildren:document.body?document.body.children.length:-1,"
+        "scripts:document.querySelectorAll('script').length,styles:document.querySelectorAll('link[rel=stylesheet]').length,"
+        "buttons:document.querySelectorAll('button').length,inputs:document.querySelectorAll('input,textarea').length,localStorage:ls})},1200)})})();</script>")
+    if "<head" in html.lower():
+        idx = html.lower().index("<head") + 5
+        html = html[:idx] + reporter + html[idx:]
+    else:
+        html = reporter + html
     return {"ok": True, "html": html}
 
 
