@@ -168,7 +168,7 @@ function BasaltFrame({ ctx }) {
             key: `basalt-webui-${attempt}`,
             srcDoc: html,
             title: 'Basalt',
-            style: { flex: 1, width: '100%', height: '100%', border: 'none', display: 'block', background: 'transparent' }
+            style: { flex: 1, width: '100%', minHeight: 0, border: 'none', display: 'block', background: 'transparent' }
           })
         : jsx('div', {
             key: 'waiting',
