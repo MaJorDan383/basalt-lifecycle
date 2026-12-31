@@ -172,26 +172,50 @@ def slots(base=DEFAULT_BASE):
 def metrics(base=DEFAULT_BASE):
     """Best-effort {tps, prefill_tps, phase, model, loaded}; never raises.
 
-    Current per-slot rates first (live), then /metrics figures (history/best).
-    `tps` is decode, `prefill_tps` is prompt processing; `phase` is 'decode'
-    when a decode rate is live, else 'prefill' when only prefill is present.
+    Live only: /slots `state` is authoritative ('prefill' / 'decoding' /
+    'idle') and /metrics `live` carries the instantaneous rates. The
+    finders are scoped to `live` — walking the whole /metrics payload would
+    pick up `requests[]` history (the last completed request's
+    decode_tok_s / prompt figures) and pin the phase to decode forever.
     """
     root = api_root(base)
     h = health(base, 1.2) or {}
     tps = None
     prefill_tps = None
+    states = []
     sl = slots(base)
     if sl:
-        tps = _find_tps(sl)
-        prefill_tps = _find_prefill_tps(sl)
-    if tps is None or prefill_tps is None:
+        for s in sl:
+            if isinstance(s, dict):
+                states.append(str(s.get("state") or "").lower())
+                try:
+                    v = float(s.get("tok_s") or 0)
+                except (TypeError, ValueError):
+                    v = 0.0
+                if s.get("state") == "decoding" and v > 0 and (tps is None or v > tps):
+                    tps = v
+    if "prefill" in states or not sl:
         st, j = _req(f"{root}/metrics", "GET", None, 4.0)
-        if st == 200:
-            if tps is None:
-                tps = _find_tps(j)
-            if prefill_tps is None:
-                prefill_tps = _find_prefill_tps(j)
-    phase = "decode" if tps else ("prefill" if prefill_tps else None)
+        if st == 200 and isinstance(j, dict):
+            live = j.get("live") if isinstance(j.get("live"), dict) else {}
+            if "prefill" in states or str(live.get("state") or "").lower() == "reading":
+                prefill_tps = _find_prefill_tps(live)
+            if tps is None and "decoding" in states:
+                tps = _find_tps(live)
+            if "prefill" not in states and "decoding" not in states and not sl:
+                # No slot info at all: trust live.state as the phase signal.
+                if str(live.get("state") or "").lower() == "reading":
+                    prefill_tps = _find_prefill_tps(live)
+                elif str(live.get("state") or "").lower() == "generating":
+                    tps = _find_tps(live)
+    if "prefill" in states:
+        phase = "prefill"
+    elif "decoding" in states or tps:
+        phase = "decode"
+    elif not sl and prefill_tps:
+        phase = "prefill"
+    else:
+        phase = None
     return {"tps": tps, "prefill_tps": prefill_tps, "phase": phase,
             "model": h.get("model"), "loaded": h.get("loaded"), "health": h}
 
