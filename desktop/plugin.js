@@ -15,8 +15,9 @@
  * purple (idle/unloaded).
  *
  * Picker auto-load: selecting a Basalt model in the Hermes model picker starts
- * the engine (POST /load) and opens the Basalt web UI in the Hermes sidebar
- * browser pane. Mirrors the proven strata-lifecycle + music-studio SDK seams.
+ * the engine (POST /load) and opens the Basalt web UI in its own bare Hermes
+ * browser window (no address bar / tabs) via openBasaltWindow(). Mirrors the
+ * proven strata-lifecycle + music-studio SDK seams.
  * Plain ESM, jsx() calls (no JSX syntax), namespace SDK import for back-compat.
  */
 import * as sdk from '@hermes/plugin-sdk'
@@ -32,6 +33,8 @@ const {
 const ID = 'basalt-lifecycle'
 const PATH = '/basalt'
 const BASALT_URL = 'http://127.0.0.1:8080/'
+const PREVIEW_TABS_KEY = 'hermes.desktop.previewTabs.v2'
+const BASALT_TAB_ID = 'url:browser-basalt'
 const POLL_MS = 3000
 const BUSY_POLL_MS = 1000
 const DOWN_POLL_MS = 2000
@@ -63,6 +66,45 @@ function fmtCtx(n) {
   if (v >= 1048576) return `${Math.round(v / 1048576)}M`
   if (v >= 1024) return `${Math.round(v / 1024)}K`
   return String(v)
+}
+
+// Open the Basalt web UI in its own Hermes browser window (no tabs strip,
+// no address bar — just the page plus a 34px titlebar). The SDK has no
+// URL-taking door, so this uses the raw preload bridge: register a pinned
+// url: preview tab in the persisted store (hermes.desktop.previewTabs.v2,
+// profile -> tabs) and pop it out with window.hermesDesktop.openBrowserWindow.
+// The pop-out window initializes its tab store from localStorage and
+// restores the tab on mount, so writing it here is enough. Returns true if
+// the window was opened, false if the bridge is unavailable.
+function openBasaltWindow() {
+  try {
+    const tab = {
+      id: BASALT_TAB_ID,
+      pinned: true,
+      target: { kind: 'url', label: 'Basalt', source: BASALT_URL, url: BASALT_URL }
+    }
+    let store = {}
+    try {
+      const raw = window.localStorage.getItem(PREVIEW_TABS_KEY)
+      const parsed = raw ? JSON.parse(raw) : null
+      if (Array.isArray(parsed)) store = { default: parsed }
+      else if (parsed && typeof parsed === 'object') store = parsed
+    } catch { store = {} }
+    const keys = Object.keys(store).length ? Object.keys(store) : ['default']
+    for (const k of keys) {
+      const list = Array.isArray(store[k]) ? store[k].filter((t) => t && t.id !== BASALT_TAB_ID) : []
+      store[k] = [...list, tab]
+    }
+    if (!Object.prototype.hasOwnProperty.call(store, 'default')) store.default = [tab]
+    window.localStorage.setItem(PREVIEW_TABS_KEY, JSON.stringify(store))
+    const bridge = window.hermesDesktop
+    if (bridge && typeof bridge.openBrowserWindow === 'function') {
+      const r = bridge.openBrowserWindow(BASALT_TAB_ID)
+      if (r && typeof r.catch === 'function') r.catch(() => {})
+      return true
+    }
+  } catch { /* fall through */ }
+  return false
 }
 
 function label(state) {
@@ -147,8 +189,8 @@ function BasaltFrame({ ctx }) {
           jsx('button', {
             key: 'open', type: 'button',
             style: { background: 'transparent', border: 'none', color: 'inherit', font: 'inherit', fontSize: 12, cursor: 'pointer', textDecoration: 'underline', padding: 0 },
-            onClick: () => { try { ctx.os && ctx.os.openExternal && ctx.os.openExternal(BASALT_URL) } catch { /* noop */ } },
-            children: 'Open in browser ↗'
+            onClick: () => { if (!openBasaltWindow()) { try { ctx.os && ctx.os.openExternal && ctx.os.openExternal(BASALT_URL) } catch { /* noop */ } } },
+            children: 'Open in Hermes window'
           })
         ]
       })
@@ -377,8 +419,10 @@ function BasaltChip({ ctx }) {
         setBusyLoad(false)
         if (r && r.ok === false) setNotice(r.error || 'load failed')
         status.refetch()
-        // Auto-open the Basalt web UI in the Hermes sidebar pane on chip/picker load.
-        try { if (typeof ctx.navigate === 'function') ctx.navigate(PATH) } catch { /* noop */ }
+        // Auto-open the Basalt web UI in its own Hermes browser window
+        // (bare pop-out, no address bar / tabs); fall back to the sidebar
+        // pane if the raw bridge is unavailable.
+        if (!openBasaltWindow()) { try { if (typeof ctx.navigate === 'function') ctx.navigate(PATH) } catch { /* noop */ } }
       })
       .catch((e) => { if (aliveRef.current) { setBusyLoad(false); setNotice((e && e.message) || 'load failed'); status.refetch() } })
   }
