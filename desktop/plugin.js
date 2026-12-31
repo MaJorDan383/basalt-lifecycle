@@ -100,7 +100,7 @@ function label(state) {
       : typeof state.prefill_tps === 'number' && state.prefill_tps > 0
         ? ` ${Math.round(state.prefill_tps)}t/s P`
         : ''
-    return `Basalt ${family(m)}${speed}`
+    return `Basalt: ${family(m)}${speed}`
   }
   return 'Basalt idle'
 }
