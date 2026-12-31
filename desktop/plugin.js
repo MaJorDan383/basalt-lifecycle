@@ -100,7 +100,7 @@ function BasaltFrame({ ctx }) {
   })
 }
 
-function SelectRow({ icon, label, value, options, onChange, disabled, title, paired }) {
+function SelectRow({ icon, label, value, options, onChange, disabled, title, paired, sub }) {
   // Two-line row: header (icon + label + current value) and pill buttons, one
   // per option, active one highlighted. Plain <button>s (proven
   // peripheral-vision pattern) — always pass children inside the props
@@ -109,11 +109,13 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
   // preventDefault so the menu stays open while picking; onChange fires with
   // the chosen value. `paired` (Context only) lays pills in fixed rows of
   // two — first two on line one, the rest below, all sharing the same left
-  // indent; other rows use one wrapping flex line.
+  // indent; other rows use one wrapping flex line. `sub` renders a compact
+  // subsection directly under the main pills (KV cache under Context):
+  // smaller pills on a single indented line, same green active state.
   const cur = String(value)
   const curOpt = options.find((o) => String(o.value) === cur)
   const curLabel = curOpt ? curOpt.label : cur
-  const pill = (o) => {
+  const pill = (o, compact) => {
     const on = String(o.value) === cur
     return jsx('button', {
       key: String(o.value),
@@ -121,7 +123,7 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
       'aria-pressed': on,
       onClick: (e) => { e.stopPropagation(); e.preventDefault(); if (!on) onChange(o.value) },
       style: {
-        fontSize: 12, padding: '2px 8px', borderRadius: 6, cursor: 'pointer',
+        fontSize: compact ? 11 : 12, padding: compact ? '1px 6px' : '2px 8px', borderRadius: 6, cursor: 'pointer',
         border: on ? '1px solid rgba(34,197,94,0.65)' : '1px solid rgba(127,127,127,0.45)',
         background: on ? 'rgba(34,197,94,0.25)' : 'rgba(127,127,127,0.10)',
         color: 'inherit', font: 'inherit',
@@ -138,7 +140,7 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
       rows.push(jsx('div', {
         key: `pills-${i / PILL_PAIR}`,
         style: { display: 'flex', gap: 4, paddingLeft: 22, marginTop: i === 0 ? 0 : 4 },
-        children: options.slice(i, i + PILL_PAIR).map(pill)
+        children: options.slice(i, i + PILL_PAIR).map((o) => pill(o, false))
       }))
     }
     pillsChildren = rows
@@ -147,9 +149,52 @@ function SelectRow({ icon, label, value, options, onChange, disabled, title, pai
       jsx('div', {
         key: 'pills',
         style: { display: 'flex', flexWrap: 'wrap', gap: 4, paddingLeft: 22 },
-        children: options.map(pill)
+        children: options.map((o) => pill(o, false))
       })
     ]
+  }
+  // Compact subsection (e.g. KV cache under Context): one indented line,
+  // label + current value on the left, small pills on the right.
+  if (sub && Array.isArray(sub.options) && sub.options.length) {
+    const subCur = String(sub.value)
+    const subCurOpt = sub.options.find((o) => String(o.value) === subCur)
+    const subLabel = subCurOpt ? subCurOpt.label : subCur
+    pillsChildren.push(jsx('div', {
+      key: 'sub',
+      title: sub.title,
+      style: {
+        display: 'flex', alignItems: 'center', gap: 6,
+        paddingLeft: 22, marginTop: 6, paddingTop: 4,
+        borderTop: '1px solid rgba(127,127,127,0.18)',
+        opacity: disabled ? 0.55 : 1, pointerEvents: disabled ? 'none' : 'auto'
+      },
+      children: [
+        jsx(Codicon, { key: 'ic', name: sub.icon || 'database', className: 'shrink-0 text-xs', style: { opacity: 0.7 } }),
+        jsx('span', { key: 'lb', style: { fontSize: 12, opacity: 0.7 }, children: sub.label }),
+        jsx('span', { key: 'cur', style: { fontSize: 11, opacity: 0.6 }, children: subLabel }),
+        jsx('span', {
+          key: 'pills',
+          style: { display: 'flex', gap: 4, marginLeft: 'auto' },
+          children: sub.options.map((o) => {
+            const on = String(o.value) === subCur
+            return jsx('button', {
+              key: String(o.value),
+              type: 'button',
+              'aria-pressed': on,
+              onClick: (e) => { e.stopPropagation(); e.preventDefault(); if (!on) sub.onChange(o.value) },
+              style: {
+                fontSize: 11, padding: '1px 6px', borderRadius: 6, cursor: 'pointer',
+                border: on ? '1px solid rgba(34,197,94,0.65)' : '1px solid rgba(127,127,127,0.45)',
+                background: on ? 'rgba(34,197,94,0.25)' : 'rgba(127,127,127,0.10)',
+                color: 'inherit', font: 'inherit',
+                fontWeight: on ? 600 : 400
+              },
+              children: o.label
+            })
+          })
+        })
+      ]
+    }))
   }
   return jsx('div', {
     title,
@@ -395,17 +440,15 @@ function BasaltChip({ ctx }) {
             onChange: pickCtx,
             paired: true,
             disabled: loadInFlight || busy || configBusy,
-            title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.'
-          }),
-          jsx(SelectRow, {
-            key: 'kv',
-            icon: 'database',
-            label: 'KV cache',
-            value: kvDisplay,
-            options: kvOptions,
-            onChange: pickKv,
-            disabled: loadInFlight || busy || configBusy,
-            title: 'KV cache precision for the model (int8 or nvfp4). Changing writes basalt_config.json and restarts Basalt.'
+            title: 'Max context length for the model. Changing writes basalt_config.json and restarts Basalt.',
+            sub: {
+              icon: 'database',
+              label: 'KV cache',
+              value: kvDisplay,
+              options: kvOptions,
+              onChange: pickKv,
+              title: 'KV cache precision for the model (int8 or nvfp4). Changing writes basalt_config.json and restarts Basalt.'
+            }
           }),
           jsx(SelectRow, {
             key: 'slots',
