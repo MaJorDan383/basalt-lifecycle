@@ -337,7 +337,7 @@ function BasaltFrame({ ctx, onPopHide, onPopShow }) {
   })
 }
 
-function SelectRow({ icon, label, value, appliedValue, options, onChange, disabled, title, single, divider }) {
+function SelectRow({ icon, label, value, appliedValue, options, onChange, disabled, title, single, rectangular, divider }) {
   // Pill-button row: plain <button>s (proven peripheral-vision pattern) —
   // always pass children inside the props object, never as a bare
   // third-array argument to jsx(), which the packaged Electron app silently
@@ -362,7 +362,7 @@ function SelectRow({ icon, label, value, appliedValue, options, onChange, disabl
       'aria-pressed': isDraft,
       onClick: (e) => { e.stopPropagation(); e.preventDefault(); if (!isDraft) onChange(o.value) },
       style: {
-        fontSize: 11, padding: '2px 8px', borderRadius: 999, cursor: 'pointer',
+        fontSize: 11, padding: rectangular ? '4px 10px' : '2px 8px', borderRadius: rectangular ? 6 : 999, cursor: 'pointer',
         border: pending ? '1px solid rgba(251,146,60,0.5)' : isApplied ? '1px solid rgba(251,146,60,0.4)' : '1px solid rgba(127,127,127,0.35)',
         background: pending ? 'rgba(251,146,60,0.16)' : isApplied ? 'rgba(251,146,60,0.08)' : 'rgba(127,127,127,0.07)',
         color: 'inherit', font: 'inherit',
@@ -483,6 +483,7 @@ function BasaltChip({ ctx, showPane, hidePane }) {
   const [applyBusy, setApplyBusy] = useState(false)
   const [updateBusy, setUpdateBusy] = useState(false)
   const [updateNote, setUpdateNote] = useState('')
+  const [updateInfo, setUpdateInfo] = useState(null)
   const [draft, setDraft] = useState(null)
   const [notice, setNotice] = useState('')
   const timerRef = useRef(null)
@@ -671,10 +672,13 @@ function BasaltChip({ ctx, showPane, hidePane }) {
       .then((r) => {
         if (!aliveRef.current) return
         setUpdateBusy(false)
-        if (!r || r.ok === false) { setUpdateNote('Update check failed'); return }
+        if (!r || r.ok === false) { setUpdateInfo(null); setUpdateNote('Update check failed'); return }
+        setUpdateInfo(r.engine || null)
         const e = r.engine || {}
         const m = r.model || {}
-        const eng = e.update ? `Basalt ${e.latest} available (running ${e.current || '?'})`
+        const eng = e.installed === false
+          ? 'Basalt engine not installed'
+          : e.update ? `Basalt ${e.latest} available (running ${e.current || '?'})`
           : e.latest ? `Basalt ${e.current || e.latest} — up to date`
           : 'Basalt version unknown'
         const mod = m.update ? `${m.other_packs ? m.other_packs.length : 0} other pack(s) on disk`
@@ -682,8 +686,51 @@ function BasaltChip({ ctx, showPane, hidePane }) {
           : 'Model: no packs found'
         setUpdateNote(`${eng} · ${mod}`)
       })
-      .catch(() => { if (aliveRef.current) { setUpdateBusy(false); setUpdateNote('Update check failed') } })
+      .catch(() => { if (aliveRef.current) { setUpdateBusy(false); setUpdateInfo(null); setUpdateNote('Update check failed') } })
   }
+  const installUpdate = () => {
+    if (updateBusy) return
+    setUpdateBusy(true); setUpdateNote('Downloading and installing Basalt…')
+    ctx.rest('/updates', { method: 'POST', body: { install: true }, timeoutMs: 30000 })
+      .then((r) => {
+        if (!aliveRef.current) return
+        if (!r || r.ok === false) {
+          setUpdateBusy(false)
+          setUpdateNote(r && r.error ? `Update failed: ${r.error}` : 'Update failed')
+          return
+        }
+        setUpdateInfo(null)
+        setUpdateNote(`Installing ${r.latest || 'Basalt update'}…`)
+        const started = Date.now()
+        const poll = window.setInterval(() => {
+          ctx.rest('/updates', { method: 'POST', timeoutMs: 30000 }).then((s) => {
+            if (!aliveRef.current) { window.clearInterval(poll); return }
+            if (s && s.ok !== false) setUpdateInfo(s.engine || null)
+            const busy = s && s.busy
+            if ((busy && busy.loading) || Date.now() - started < 5000) return
+            window.clearInterval(poll)
+            setUpdateBusy(false)
+            if (!s || s.ok === false) setUpdateNote('Update check failed')
+            else {
+              const e = s.engine || {}
+              setUpdateNote(e.update ? `Basalt ${e.latest} is available` : 'Basalt — up to date')
+            }
+          }).catch(() => {
+            if (Date.now() - started >= 60000) {
+              window.clearInterval(poll); setUpdateBusy(false); setUpdateNote('Update status check timed out')
+            }
+          })
+        }, 3000)
+      })
+      .catch((e) => { if (aliveRef.current) { setUpdateBusy(false); setUpdateNote(`Update failed: ${e && e.message ? e.message : 'request failed'}`) } })
+  }
+  // Auto check once a day: run at mount, then every 24h. The manual
+  // "Check for updates" button still works; this just keeps the note fresh.
+  useEffect(() => {
+    checkUpdates()
+    const timer = window.setInterval(checkUpdates, 24 * 60 * 60 * 1000)
+    return () => window.clearInterval(timer)
+  }, [])
   const onOffOptions = [
     { value: 'true', label: 'on' },
     { value: 'false', label: 'off' }
@@ -775,6 +822,7 @@ function BasaltChip({ ctx, showPane, hidePane }) {
             options: slotOptions,
             onChange: pickSlots,
             single: true,
+            rectangular: true,
             divider: true,
             disabled: loadInFlight || busy || configBusy,
             title: 'Parallel request slots (config max-running). Staged — Apply & Reload writes basalt_config.json and restarts Basalt.'
@@ -872,7 +920,11 @@ function BasaltChip({ ctx, showPane, hidePane }) {
               jsx('button', {
                 type: 'button',
                 disabled: updateBusy,
-                onClick: (e) => { e.stopPropagation(); e.preventDefault(); checkUpdates() },
+                onClick: (e) => {
+                  e.stopPropagation(); e.preventDefault()
+                  if (updateInfo && (updateInfo.update || updateInfo.installed === false)) installUpdate()
+                  else checkUpdates()
+                },
                 style: {
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, width: '100%',
                   padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 600,
@@ -881,7 +933,7 @@ function BasaltChip({ ctx, showPane, hidePane }) {
                   background: 'rgba(251,146,60,0.10)',
                   opacity: updateBusy ? 0.6 : 1
                 },
-                children: updateBusy ? 'Checking…' : 'Check for updates'
+                children: updateBusy ? 'Working…' : (updateInfo && updateInfo.installed === false ? 'Install' : updateInfo && updateInfo.update ? 'Update Available' : 'Up to date')
               }),
               updateNote ? jsx('div', { className: NOTE, style: { paddingTop: 4 }, children: updateNote }) : null
             ]

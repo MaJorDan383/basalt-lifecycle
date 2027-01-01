@@ -56,6 +56,23 @@ def _req(url, method="GET", payload=None, timeout=REQ_TIMEOUT):
             j = json.loads(body)
         except Exception:
             j = {"error": body[:300]}
+        # Basalt external-GPU ownership protocol: full release via /pause {unload:true}.
+        # If the engine reports HTTP 503 "provider overloaded / paused", wake it before retrying.
+        if e.code == 503 and "/v1/" not in url:
+            # Engine paused (idle-sleep / ownership release): send POST /wake
+            # on the same root, then retry the original request once.
+            base_url = url.rsplit("/", 1)[0] if url.count("/") > 2 else url
+            try:
+                _req(f"{base_url}/wake", "POST", {}, 10.0)
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    raw = r.read().decode("utf-8", "replace")
+                    try:
+                        return r.status, json.loads(raw) if raw else {}
+                    except Exception:
+                        return r.status, {"_raw": raw[:500]}
+            except Exception:
+                pass
+            return e.code, j
         return e.code, j
     except Exception as e:  # connection refused / timeout / DNS
         return 0, {"error": str(e)}

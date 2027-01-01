@@ -135,16 +135,44 @@ def _release_marker(marker: Path) -> None:
         pass
 
 
-def launch(client_mod, model_path=None, base="http://127.0.0.1:8080", port=DEFAULT_PORT):
+def _stop_running(client_mod, base: str, port: int, timeout: float = 30.0) -> tuple[bool, object]:
+    """Stop the Basalt process currently bound to ``port``.
+
+    Returns ``(ok, pid)``: ``ok`` is True once the port is free again. Callers
+    that must replace the server (config edits, releases) use this instead of
+    launching over a live process.
+    """
+    try:
+        client_mod.shutdown(base)
+    except Exception:  # noqa: BLE001
+        pass
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not port_open(port=port):
+            return True, None
+        time.sleep(0.5)
+    return False, None
+
+
+def launch(client_mod, model_path=None, base="http://127.0.0.1:8080", port=DEFAULT_PORT, force_restart=False):
     """Start basalt serve. Returns (ok, pid, message). Never raises.
 
     Serialized with a module lock: the pre_api_request hook can fire from
     several request threads at once, and two concurrent spawns would start
     duplicate basalt.exe processes (each grabbing VRAM). Holding the lock
     through the readiness wait lets a waiting caller see the first server.
+
+    ``force_restart`` first stops any server already answering on ``port``, so
+    the caller replaces the running process (config edits, releases) instead of
+    settling on the old one. Without it an existing server is adopted
+    ("already up"), which is the right default for ordinary auto-start.
     """
     try:
         with _LAUNCH_LOCK:
+            if force_restart and port_open(port=port):
+                ok, _pid = _stop_running(client_mod, base, port)
+                if not ok:
+                    return False, None, "existing Basalt did not stop for the restart"
             if port_open(port=port):
                 # Something holds the port: wait briefly for /health before
                 # deciding it isn't Basalt — a server mid-start would

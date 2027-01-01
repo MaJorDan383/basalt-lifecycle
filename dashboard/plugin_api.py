@@ -15,6 +15,7 @@ import re
 import sys
 import threading
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -134,6 +135,14 @@ _KV_ORDER = ["int8", "nvfp4", "fp8", "fp16"]
 _SLOT_OPTIONS = [1, 2, 3, 4]                        # config "max-running"; engine allows 1..64
 _SPEC_OPTIONS = [0, 16]                             # config "spec"; pack range 0..16, 16 fastest measured (173 tok/s vs 66.5 off)
 _VISION_OPTIONS = ["dynamic", "off"]             # --vision modes (cpu + GPU-number modes omitted)
+
+
+def _engine_executable_found():
+    try:
+        _d, exe = launcher().find_engine()
+        return bool(exe and Path(exe).is_file())
+    except Exception:
+        return False
 
 
 def _engine_config_path():
@@ -306,7 +315,7 @@ def _do_restart(model: str = "", was_loaded: bool = False):
             if c.is_up(_BASE):
                 raise RuntimeError("Basalt did not stop for the restart")
         _set_busy(loading=True, phase="starting", target=model, error="")
-        ok, _pid, msg = ln.launch(c, model_path=None, base=_BASE)
+        ok, _pid, msg = ln.launch(c, model_path=None, base=_BASE, force_restart=True)
         if not ok:
             raise RuntimeError(msg or "engine start failed")
         # launch() can return before /health answers (22s wait); wait for the
@@ -390,7 +399,6 @@ def _do_load(model: str):
         _set_busy(phase="loading")
         deadline = time.time() + 300
         last_load = 0.0
-        loaded = False
         while time.time() < deadline:
             # Health first: if the target is already resident (selected from
             # another session), don't issue a redundant /v1/load that could
@@ -825,6 +833,7 @@ def _check_updates():
         out["engine_error"] = str(e)[:200]
     out["engine"] = {
         "current": current, "latest": latest, "url": url,
+        "installed": bool(current or _engine_executable_found()),
         "update": bool(latest and current and _version_key(latest) > _version_key(current)),
     }
     # Model in use: resident alias + configured pack vs packs on disk.
@@ -864,51 +873,247 @@ def _check_updates():
 
 @router.get("/webui")
 def webui():
-    """Basalt's index page for the sidebar frame, fetched server-side.
+    """Basalt's root URL for the sidebar webview.
 
     The desktop renderer runs at file://, which Basalt's
-    `frame-ancestors 'self' http://127.0.0.1:*` CSP rejects, so a direct
-    iframe navigation lands on chrome-error://. The frame therefore renders
-    this HTML via srcDoc with a <base> injected, so relative web/*.js and
-    api/* fetches still resolve against http://127.0.0.1:8080.
+    `frame-ancestors 'self' http://127.0.0.1:*` CSP rejects, so the pane
+    loads this root URL in its own <webview>. The probe also verifies
+    that the port is actually Basalt before returning it.
     """
-    import urllib.request
     try:
         req = urllib.request.Request(_BASE + "/", headers={"User-Agent": "hermes-basalt-lifecycle"})
         with urllib.request.urlopen(req, timeout=5) as r:
-            html = r.read().decode("utf-8", "replace")
+            r.read(256)
+            if r.status != 200:
+                return {"ok": False, "error": f"Basalt returned HTTP {r.status}"}
+        h = client().health(_BASE)
+        if not isinstance(h, dict) or h.get("service") != "basalt":
+            return {"ok": False, "error": "port is not a Basalt server"}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "error": str(e)[:200]}
-    if "<base" not in html.lower():
-        base = f'<base href="{_BASE}/">'
-        if "<head" in html.lower():
-            # Insert AFTER the head start tag's closing '>', not inside it.
-            head_end = html.index(">", html.lower().index("<head")) + 1
-            html = html[:head_end] + base + html[head_end:]
-        else:
-            html = base + html
-    # Debug reporter: forward script/resource errors and post-load DOM state
-    # to the parent frame, which logs them to desktop.log via console.error.
-    reporter = ("<script>(function(){"
-        "var send=function(d){try{parent.postMessage(Object.assign({__basalt:1},d),'*')}catch(e){}};"
-        "window.addEventListener('error',function(e){"
-        "send({kind:'error',message:e.message||'',file:(e.filename||'').split('/').pop(),line:e.lineno||0,resource:e.target&&e.target.tagName?(e.target.tagName+':'+(e.target.src||e.target.href||'')):''})},true);"
-        "window.addEventListener('unhandledrejection',function(e){send({kind:'rejection',message:String(e.reason&&e.reason.message||e.reason)})});"
-        "window.addEventListener('DOMContentLoaded',function(){setTimeout(function(){"
-        "var ls='?';try{localStorage.setItem('__basalt_probe','1');ls=localStorage.getItem('__basalt_probe')==='1'?'ok':'mismatch'}catch(err){ls='ERR:'+err.message}"
-        "send({kind:'state',readyState:document.readyState,bodyChildren:document.body?document.body.children.length:-1,"
-        "scripts:document.querySelectorAll('script').length,styles:document.querySelectorAll('link[rel=stylesheet]').length,"
-        "buttons:document.querySelectorAll('button').length,inputs:document.querySelectorAll('input,textarea').length,localStorage:ls})},1200)})})();</script>")
-    if "<head" in html.lower():
-        head_end = html.index(">", html.lower().index("<head")) + 1
-        html = html[:head_end] + reporter + html[head_end:]
-    else:
-        html = reporter + html
-    return {"ok": True, "html": html}
+    return {"ok": True, "root": _BASE + "/"}
+
+
+
+def _install_worker_asset(asset_url: str):
+    """Install an official Windows release asset safely; preserve config/models."""
+    import shutil
+    import subprocess
+    import tempfile
+    import urllib.request
+    import zipfile
+
+    d, exe = launcher().find_engine()
+    if not d or not exe:
+        raise RuntimeError("Basalt engine directory not found")
+
+    if not asset_url:
+        raise RuntimeError("Windows release asset not found")
+
+    was_loaded = False
+    model_name = ""
+    c = client()
+    try:
+        h = c.health(_BASE) or {}
+        was_loaded = bool(h.get("loaded"))
+        model_name = str(h.get("model") or "").strip()
+    except Exception:
+        pass
+
+    _set_busy(loading=True, phase="stopping", target="", error="")
+    if c.is_up(_BASE):
+        try:
+            c.shutdown(_BASE)
+        except Exception:
+            pass
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            if not c.is_up(_BASE):
+                break
+            time.sleep(0.5)
+        if c.is_up(_BASE):
+            raise RuntimeError("Basalt did not stop for the update")
+
+    preserve = ("models", "basalt_config.json", "data", "_basalt_launching",
+                "_basalt_serve.log", "basalt_config.json.bak", "basalt_config.prev.json")
+    backup = d.parent / (d.name + ".hermes-update-backup")
+    staging = Path(tempfile.mkdtemp(prefix="basalt-update-", dir=str(d.parent)))
+    try:
+        if backup.exists():
+            shutil.rmtree(backup)
+        backup.mkdir()
+
+        for name in preserve:
+            src = d / name
+            if src.exists():
+                dst = backup / name
+                if src.is_dir():
+                    shutil.copytree(src, dst, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(src, dst)
+
+        zip_path = staging / "basalt-windows-x64.zip"
+        req = urllib.request.Request(asset_url, headers={"User-Agent": "hermes-basalt-lifecycle"})
+        _set_busy(loading=True, phase="downloading", target="", error="")
+        with urllib.request.urlopen(req, timeout=180) as r:
+            with zip_path.open("wb") as f:
+                shutil.copyfileobj(r, f, 1024 * 1024)
+
+        extracted = staging / "extracted"
+        extracted.mkdir()
+        with zipfile.ZipFile(zip_path) as z:
+            bad = [x for x in z.namelist() if Path(x).is_absolute() or ".." in Path(x).parts]
+            if bad:
+                raise RuntimeError("update archive contains unsafe paths")
+            z.extractall(extracted)
+
+        # GitHub's ZIP has a single top-level folder named for the release.
+        # Do not assume extracted is the release root.
+        candidates = [extracted]
+        candidates.extend(sorted((q for q in extracted.iterdir() if q.is_dir()), key=lambda q: q.name))
+        candidate = next((q for q in candidates if (q / "bin" / "basalt.exe").is_file()), None)
+        if candidate is None:
+            raise RuntimeError("update archive did not contain bin/basalt.exe")
+
+        _set_busy(loading=True, phase="installing", target="", error="")
+        for child in d.iterdir():
+            if child.name in preserve:
+                continue
+            if child.is_dir():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+
+        for child in candidate.iterdir():
+            if child.name in preserve:
+                continue
+            dst = d / child.name
+            if child.is_dir():
+                shutil.copytree(child, dst, dirs_exist_ok=True)
+            else:
+                shutil.copy2(child, dst)
+
+        # Restore the user's config, models, profiles/data, and launch logs.
+        for name in preserve:
+            src = backup / name
+            if src.exists():
+                dst = d / name
+                if src.is_dir():
+                    if dst.exists():
+                        shutil.rmtree(dst)
+                    shutil.copytree(src, dst)
+                else:
+                    shutil.copy2(src, dst)
+
+        # Install the release's pinned Python dependencies into the private .venv.
+        uv = shutil.which("uv")
+        if uv:
+            _set_busy(loading=True, phase="syncing", target="", error="")
+            r = subprocess.run([uv, "sync", "--locked"], cwd=str(d),
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, timeout=600,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+            if r.returncode != 0:
+                raise RuntimeError("uv sync failed: " + (r.stdout or "")[-300:].strip())
+
+        doctor = subprocess.run([str(d / "bin" / "basalt.exe"), "doctor", "--config", str(d / "basalt_config.json")],
+                                cwd=str(d), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, timeout=120,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+        if doctor.returncode != 0:
+            raise RuntimeError("installed Basalt failed doctor: " + (doctor.stdout or "")[-500:].strip())
+
+        _set_busy(loading=True, phase="starting", target="", error="")
+        ok, _pid, msg = launcher().launch(c, model_path=None, base=_BASE, force_restart=True)
+        if not ok:
+            raise RuntimeError(msg or "engine restart failed")
+
+        deadline = time.time() + 30
+        while time.time() < deadline and not c.is_up(_BASE):
+            time.sleep(0.5)
+        if not c.is_up(_BASE):
+            raise RuntimeError("updated Basalt did not answer /health")
+
+        if was_loaded:
+            alias = _alias_for(model_name)
+            _set_busy(loading=True, phase="loading", target=alias, error="")
+            deadline = time.time() + 300
+            last_load = 0.0
+            while time.time() < deadline:
+                h = c.health(_BASE) or {}
+                if h.get("loaded"):
+                    break
+                if time.time() - last_load >= 10:
+                    try:
+                        c.load_model(_BASE, alias)
+                    except Exception:
+                        pass
+                    last_load = time.time()
+                time.sleep(2)
+
+        c.write_runtime(_PLUGIN_DIR, {"last_update_at": time.time()})
+    except Exception as e:
+        # Best-effort rollback for interrupted/failed downloads or extraction.
+        try:
+            if backup.exists():
+                if c.is_up(_BASE):
+                    try:
+                        c.shutdown(_BASE)
+                    except Exception:
+                        pass
+                for child in d.iterdir():
+                    if child.is_dir():
+                        shutil.rmtree(child)
+                    else:
+                        child.unlink()
+                for child in backup.iterdir():
+                    dst = d / child.name
+                    if child.is_dir():
+                        shutil.copytree(child, dst)
+                    else:
+                        shutil.copy2(child, dst)
+        except Exception:
+            pass
+        raise RuntimeError(str(e)[:300])
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+        _set_busy(loading=False, phase="", target="", error="")
 
 
 @router.post("/updates")
 def check_updates(body: dict = None):
+    body = body or {}
+    if body.get("install"):
+        if not _claim_worker():
+            return {"ok": False, "error": "a load/unload/update is already running"}
+
+        c = client()
+        latest = ""
+        asset_url = ""
+        try:
+            import urllib.request
+            req = urllib.request.Request(
+                _GH_LATEST,
+                headers={"User-Agent": "hermes-basalt-lifecycle",
+                         "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                rel = json.loads(r.read().decode("utf-8", "replace"))
+            latest = str(rel.get("tag_name") or "").strip()
+            for asset in rel.get("assets") or []:
+                name = str(asset.get("name") or "").lower()
+                if "windows-x64" in name and name.endswith(".zip"):
+                    asset_url = str(asset.get("browser_download_url") or "").strip()
+                    break
+        except Exception as e:
+            _release_worker()
+            return {"ok": False, "error": f"release lookup failed: {e}"[:300]}
+
+        _spawn_worker(
+            lambda: _install_worker_asset(asset_url),
+            "basalt-update",
+        )
+        return {"ok": True, "accepted": True, "latest": latest}
+
     return _check_updates()
 
 
