@@ -164,7 +164,10 @@ function BasaltFrame({ ctx, onPopHide, onPopShow }) {
     window.clearTimeout(retryRef.current)
     const attempt = (n) => {
       if (!aliveRef.current) return
-      ctx.rest('/webui', { timeoutMs: 10000 })
+      // Cold-start aware: /webui binds the engine headless when no root
+      // answers (up to ~90s wait) before serving the index — a short
+      // timeout here reports an error on a healthy engine.
+      ctx.rest('/webui', { timeoutMs: 120000 })
         .then((r) => {
           if (!aliveRef.current) return
           if (r && r.ok && typeof r.root === 'string') { setRoot(r.root); setError(''); return }
