@@ -11,11 +11,13 @@
  * button (amber pill = staged, green = applied). Engine config writes
  * basalt_config.json and restarts the server once.
  * Vision is left at the engine's dynamic default (no chip row).
- * The status-bar button tints faint green (loaded), yellow (loading) or
- * purple (idle/unloaded).
- *
- * Picker auto-load: selecting a Basalt model in the Hermes model picker starts
- * the engine (POST /load). The web UI lives only in the right-column sidebar
+ * The status-bar button tints faint green (loaded) or yellow (loading);
+ * idle and off are untinted.
+ * No picker auto-load: opening a new session/chat re-sets the host's
+ * selected model, so a pick-driven load fires even when the model is
+ * already the main one. Loads happen only from explicit UI actions
+ * (chip menu rows, pane buttons) and the Python pre_api_request hook
+ * on the first real call. The web UI lives only in the right-column sidebar
  * pane (hide-only chrome, so closing it never disables the plugin), toggled
  * from the chip popup; it is also available as a full-page route and a
  * sidebar nav entry. Mirrors the proven peripheral-vision pane seams and
@@ -29,11 +31,10 @@ import { jsx } from 'react/jsx-runtime'
 const {
   cn, Codicon, DropdownMenu, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuSeparator, DropdownMenuTrigger,
-  ROUTES_AREA, SIDEBAR_NAV_AREA, PANES_AREA, useQuery, useValue, host, atom
+  PANES_AREA, useQuery, useValue, host, atom
 } = sdk
 
 const ID = 'basalt-lifecycle'
-const PATH = '/basalt'
 const POLL_MS = 3000
 const BUSY_POLL_MS = 1000
 const DOWN_POLL_MS = 2000
@@ -100,24 +101,210 @@ function label(state) {
       : typeof state.prefill_tps === 'number' && state.prefill_tps > 0
         ? ` ${Math.round(state.prefill_tps)}t/s P`
         : ''
-    return `Basalt: ${family(m)}${speed}`
+    return `Basalt${speed}`
   }
   return 'Basalt idle'
 }
 
-function BasaltFrame({ ctx }) {
-  // Basalt's own web UI, fetched server-side via /webui and rendered with
-  // srcDoc. A direct iframe to http://127.0.0.1:8080/ fails: the desktop
-  // renderer runs at file://, which Basalt's
-  // `frame-ancestors 'self' http://127.0.0.1:*` CSP rejects, so Chromium
-  // parks on chrome-error://. The /webui route injects
-  // <base href="http://127.0.0.1:8080/">, so the page's relative web/*.js
-  // and api/* fetches still resolve against the engine. No sandbox attr:
-  // srcDoc inherits the parent origin, so localStorage works (i18n.js reads
-  // it unguarded at load). Loopback-only, no key.
-  const [html, setHtml] = useState(null)
+function WebUiBar({ root, onPopToggle, popped, logTag }) {
+  // The contained pane's bottom bar: a slim footer below the webview
+  // (same style as the chip popups — thin borders, compact pills).
+  // Pop out opens the guest URL in a detached, resizable OS window via
+  // the guest's window.open (allowpopups); Pop back closes it. Basalt
+  // is a headless server, so there is no desktop app to Open.
+  const btn = {
+    fontSize: 11, padding: '2px 8px', borderRadius: 999, cursor: 'pointer',
+    border: '1px solid rgba(127,127,127,0.3)', background: 'rgba(127,127,127,0.06)',
+    color: 'inherit', font: 'inherit'
+  }
+  return jsx('div', {
+    style: {
+      flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8,
+      minHeight: 30, padding: '3px 8px', fontSize: 12,
+      borderTop: '1px solid rgba(127,127,127,0.22)',
+      background: 'rgba(127,127,127,0.05)'
+    },
+    children: [
+      jsx('span', {
+        key: 'dot',
+        style: {
+          width: 8, height: 8, borderRadius: 999, flexShrink: 0,
+          background: root ? '#22c55e' : 'rgba(127,127,127,0.5)'
+        }
+      }),
+      jsx('span', { key: 'spacer', style: { flex: 1 } }),
+      onPopToggle ? jsx('button', {
+        key: 'popout', type: 'button', style: btn,
+        onClick: (e) => { e.stopPropagation(); e.preventDefault(); if (logTag) console.error(`[${logTag}] ${popped ? 'pop back' : 'pop out'}`); onPopToggle() },
+        children: popped ? 'Pop back' : 'Pop out'
+      }) : null
+    ]
+  })
+}
+
+function BasaltFrame({ ctx, onPopHide, onPopShow }) {
+  // Basalt's own web UI in a <webview> — a real top-level browsing
+  // context, exactly like a browser tab. A direct iframe to
+  // http://127.0.0.1:8080/ fails: the desktop renderer runs at
+  // file://, which Basalt's `frame-ancestors 'self' http://127.0.0.1:*`
+  // CSP rejects. A webview has no document ancestor, so the framing
+  // headers don't apply. ctx.rest('/webui') still runs first: it
+  // fetches the page server-side and returns the root URL to load.
+  // Loopback-only, no key.
+  const logTag = 'basalt-frame'
+  const [root, setRoot] = useState('')
   const [error, setError] = useState('')
+  const [popped, setPopped] = useState(false)
   const aliveRef = useRef(true)
+  const guestHostRef = useRef(null)
+  const frameRef = useRef(null)
+  const retryRef = useRef(0)
+  const fetchRoot = () => {
+    if (typeof ctx.rest !== 'function') { setError('no ctx.rest'); return }
+    window.clearTimeout(retryRef.current)
+    const attempt = (n) => {
+      if (!aliveRef.current) return
+      ctx.rest('/webui', { timeoutMs: 10000 })
+        .then((r) => {
+          if (!aliveRef.current) return
+          if (r && r.ok && typeof r.root === 'string') { setRoot(r.root); setError(''); return }
+          // Basalt may be starting or restarting: keep polling instead of
+          // sticking on the error the first time it refuses.
+          setError('Waiting for Basalt…')
+          retryRef.current = window.setTimeout(() => attempt(n + 1), 1500)
+        })
+        .catch((e) => {
+          if (!aliveRef.current) return
+          console.error(`[${logTag}] webui failed`, ((e && e.message) || e))
+          setError('Waiting for Basalt…')
+          retryRef.current = window.setTimeout(() => attempt(n + 1), 1500)
+        })
+    }
+    setRoot(''); setError('')
+    attempt(0)
+  }
+  useEffect(() => {
+    // Create the webview imperatively: React sets props after the
+    // element is inserted, but Electron reads `allowpopups` at attach
+    // — a React prop lands too late and the guest's window.open stays
+    // denied. Setting every attribute before appendChild makes
+    // pop-out work.
+    const hostEl = guestHostRef.current
+    if (!hostEl || !root) return undefined
+    const el = document.createElement('webview')
+    el.setAttribute('src', root)
+    el.setAttribute('partition', 'persist:basalt')
+    el.setAttribute('webpreferences', 'contextIsolation=yes,nodeIntegration=no,sandbox=yes')
+    el.setAttribute('allowpopups', 'true')
+    el.setAttribute('title', 'Basalt')
+    el.style.flex = '1'
+    el.style.width = '100%'
+    el.style.minHeight = '0'
+    el.style.border = 'none'
+    el.style.display = 'block'
+    el.style.background = 'transparent'
+    frameRef.current = el
+    hostEl.appendChild(el)
+    const done = () => {
+      console.error(`[${logTag}]`, JSON.stringify({ event: 'did-finish-load', root }))
+      // The guest BrowserView latches the element's size at attach and
+      // does not re-sync when the flex layout later stretches it. A
+      // display toggle forces a bounds re-measure.
+      window.setTimeout(() => {
+        try {
+          el.style.display = 'none'
+          requestAnimationFrame(() => { el.style.display = '' })
+        } catch (e) { console.error(`[${logTag} resize]`, ((e && e.message) || e)) }
+      }, 400)
+    }
+    const failed = (e) => console.error(`[${logTag}]`, JSON.stringify({ event: 'did-fail-load', root, code: e && e.errorCode, desc: e && e.errorDescription }))
+    el.addEventListener('did-finish-load', done)
+    el.addEventListener('did-fail-load', failed)
+    return () => {
+      el.removeEventListener('did-finish-load', done)
+      el.removeEventListener('did-fail-load', failed)
+      try { el.remove() } catch { /* already detached */ }
+      if (frameRef.current === el) frameRef.current = null
+    }
+  }, [root])
+  const popToggle = () => {
+    const el = frameRef.current
+    if (!el || !root) { console.error(`[basalt-frame] pop out skipped`, JSON.stringify({ hasEl: Boolean(el), hasRoot: Boolean(root) })); return }
+    if (popped) { Promise.resolve(el.executeJavaScript(`(function(){
+          var w = window.__hermesPopup;
+          if (w) { try { w.close(); } catch (e) {} }
+          return w ? String(w.closed) : 'none';
+        })()`))
+        .then((r) => console.error(`[basalt-frame] pop back result`, r))
+        .catch((e) => console.error(`[basalt-frame] pop back failed`, ((e && e.message) || e)))
+      // Popup closed: back to the sidebar — un-hide and reveal by PANE_ID.
+      setPopped(false)
+      if (typeof onPopShow === 'function') { onPopShow() }
+      return
+    }
+    // The guest's window.open (allowpopups, set before attach) opens a
+    // detached, resizable BrowserWindow. The embedder's `new-window`
+    // event does not fire in this Electron build, so track the popup
+    // from the guest: stash the proxy, give the popup its own Pop back
+    // button, and poll `closed` to flip the bar back.
+    // Pop out happens FIRST; hiding the pane unmounts the webview's
+    // React tree, so once the popup is open, hide the pane below.
+    Promise.resolve(el.executeJavaScript(`(function(){
+        var w = window.open(${JSON.stringify(root)}, '_blank', 'width=1000,height=800');
+        if (!w) return JSON.stringify({ opened: false });
+        window.__hermesPopup = w;
+        var inject = function(){
+          try {
+            if (w.document && w.document.getElementById && w.document.getElementById('__hermes-popback')) return;
+            if (!w.document || !w.document.body) return;
+            var b = w.document.createElement('button');
+            b.id = '__hermes-popback';
+            b.textContent = 'Pop back';
+            b.style.cssText = 'position:fixed;top:10px;right:10px;z-index:9999;padding:4px 10px;border-radius:6px;border:1px solid rgba(127,127,127,.4);background:rgba(30,30,30,.85);color:#eee;font:12px system-ui,sans-serif;cursor:pointer;';
+            b.addEventListener('click', function(){ w.close(); });
+            w.document.body.appendChild(b);
+          } catch (e) { /* guest not ready */ }
+        };
+        try {
+          if (w.document && w.document.readyState === 'complete') inject();
+          else w.addEventListener('load', inject);
+        } catch (e) { /* ignore */ }
+        return JSON.stringify({ opened: true });
+      })()`))
+      .then((r) => {
+        console.error(`[basalt-frame] pop out result`, r)
+        try {
+          if (!JSON.parse(r).opened) return
+          setPopped(true)
+          // Popup open: hide the sidebar via the visibility atom — the
+          // frame stays mounted, so the closed-poll below keeps running
+          // and can bring the pane back when the popup closes.
+          if (typeof onPopHide === 'function') { onPopHide() }
+        } catch { /* ignore */ }
+      })
+      .catch((e) => console.error(`[basalt-frame] pop out failed`, ((e && e.message) || e)))
+  }
+  // While popped, poll the guest's stored proxy for `closed` so the bar
+  // flips back to "Pop out" however the popup was dismissed.
+  useEffect(() => {
+    if (!popped) return undefined
+    const el = frameRef.current
+    if (!el) return undefined
+    const iv = window.setInterval(() => {
+      Promise.resolve(el.executeJavaScript(`(function(){
+          var w = window.__hermesPopup;
+          return w ? String(w.closed) : 'none';
+        })()`))
+        .then((r) => {
+          if (r !== 'true' && r !== 'none') return
+          setPopped(false)
+          console.error(`[${logTag}]`, JSON.stringify({ event: 'pop back' }))
+          if (typeof onPopShow === 'function') { onPopShow() }
+        })
+        .catch(() => {})
+    }, 1000)
+    return () => window.clearInterval(iv)
+  }, [popped])
   useEffect(() => {
     aliveRef.current = true
     const onMsg = (e) => {
@@ -125,36 +312,27 @@ function BasaltFrame({ ctx }) {
       if (d && d.__basalt) console.error('[basalt-frame]', JSON.stringify(d))
     }
     window.addEventListener('message', onMsg)
-    return () => { aliveRef.current = false; window.removeEventListener('message', onMsg) }
-  }, [])
-  useEffect(() => {
-    if (typeof ctx.rest !== 'function') { setError('no ctx.rest'); return }
-    let cancelled = false
-    setHtml(null); setError('')
-    ctx.rest('/webui', { timeoutMs: 10000 })
-      .then((r) => {
-        if (cancelled || !aliveRef.current) return
-        if (r && r.ok && typeof r.html === 'string') setHtml(r.html)
-        else setError((r && r.error) || 'Basalt web UI unavailable')
-      })
-      .catch((e) => { if (!cancelled && aliveRef.current) setError((e && e.message) || 'Basalt web UI unavailable') })
-    return () => { cancelled = true }
+    fetchRoot()
+    return () => { aliveRef.current = false; window.clearTimeout(retryRef.current); window.removeEventListener('message', onMsg) }
   }, [ctx])
   return jsx('div', {
     style: { width: '100%', height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 },
     children: [
-      html
-        ? jsx('iframe', {
-            key: 'basalt-webui',
-            srcDoc: html,
-            title: 'Basalt',
-            style: { flex: 1, width: '100%', minHeight: 0, border: 'none', display: 'block', background: 'transparent' }
+      root
+        ? jsx('div', {
+            key: 'basalt-guest-host',
+            ref: guestHostRef,
+            style: { flex: 1, width: '100%', minHeight: 0, display: 'flex', flexDirection: 'column' }
           })
         : jsx('div', {
             key: 'waiting',
             style: { flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, opacity: 0.7, padding: 16, textAlign: 'center' },
             children: error || 'Loading Basalt web UI…'
-          })
+          }),
+      jsx(WebUiBar, {
+        key: 'bar', root, logTag, popped,
+        onPopToggle: popToggle
+      })
     ]
   })
 }
@@ -184,9 +362,9 @@ function SelectRow({ icon, label, value, appliedValue, options, onChange, disabl
       'aria-pressed': isDraft,
       onClick: (e) => { e.stopPropagation(); e.preventDefault(); if (!isDraft) onChange(o.value) },
       style: {
-        fontSize: 12, padding: '2px 8px', borderRadius: 6, cursor: 'pointer',
-        border: pending ? '1px solid rgba(234,179,8,0.42)' : isApplied ? '1px solid rgba(34,197,94,0.42)' : '1px solid rgba(127,127,127,0.35)',
-        background: pending ? 'rgba(234,179,8,0.12)' : isApplied ? 'rgba(34,197,94,0.12)' : 'rgba(127,127,127,0.07)',
+        fontSize: 11, padding: '2px 8px', borderRadius: 999, cursor: 'pointer',
+        border: pending ? '1px solid rgba(251,146,60,0.5)' : isApplied ? '1px solid rgba(251,146,60,0.4)' : '1px solid rgba(127,127,127,0.35)',
+        background: pending ? 'rgba(251,146,60,0.16)' : isApplied ? 'rgba(251,146,60,0.08)' : 'rgba(127,127,127,0.07)',
         color: 'inherit', font: 'inherit',
         fontWeight: pending || isApplied ? 600 : 400
       },
@@ -196,7 +374,7 @@ function SelectRow({ icon, label, value, appliedValue, options, onChange, disabl
   const pillsChildren = [
     jsx('div', {
       key: 'pills',
-      style: { display: 'flex', flexWrap: 'wrap', gap: 4, paddingLeft: 22 },
+      style: { display: 'flex', flexWrap: 'wrap', gap: 4 },
       children: options.map((o) => pill(o))
     })
   ]
@@ -209,7 +387,7 @@ function SelectRow({ icon, label, value, appliedValue, options, onChange, disabl
       title,
       style: {
         display: 'flex', alignItems: 'center', gap: 8,
-        padding: '4px 8px', fontSize: 13,
+        fontSize: 13,
         opacity: disabled ? 0.55 : 1, pointerEvents: disabled ? 'none' : 'auto',
         ...dividerStyle
       },
@@ -228,7 +406,7 @@ function SelectRow({ icon, label, value, appliedValue, options, onChange, disabl
   return jsx('div', {
     title,
     style: {
-      padding: '6px 8px', fontSize: 13,
+      fontSize: 13,
       opacity: disabled ? 0.55 : 1, pointerEvents: disabled ? 'none' : 'auto',
       ...dividerStyle
     },
@@ -276,10 +454,10 @@ function ToggleRow({ key: _k, icon, label, value, onChange, title, divider }) {
       jsx('span', { className: 'font-medium', children: label }),
       jsx('span', {
         style: {
-          marginLeft: 8, padding: '0 6px', borderRadius: 999, fontSize: 11,
-          fontWeight: 600, color: on ? '#7ee787' : undefined,
-          background: on ? 'rgba(46,160,67,0.12)' : 'rgba(127,127,127,0.10)',
-          border: on ? '1px solid rgba(46,160,67,0.42)' : '1px solid rgba(127,127,127,0.25)'
+          marginLeft: 8, padding: '2px 8px', borderRadius: 999, fontSize: 11,
+          fontWeight: 600, color: on ? '#fbbf24' : undefined,
+          background: on ? 'rgba(251,146,60,0.12)' : 'rgba(127,127,127,0.10)',
+          border: on ? '1px solid rgba(251,146,60,0.42)' : '1px solid rgba(127,127,127,0.25)'
         },
         children: on ? 'On' : 'Off'
       })
@@ -294,7 +472,6 @@ function BasaltChip({ ctx, showPane, hidePane }) {
     queryFn: () => ctx.rest('/status'),
     refetchInterval: pollMs
   })
-  const pickedModel = useValue(host.state.model)
   // On screen = mounted AND visible (see PANE_MOUNTED note above).
   const paneVisible = useValue(PANE_VISIBLE)
   const paneMounted = useValue(PANE_MOUNTED)
@@ -310,8 +487,6 @@ function BasaltChip({ ctx, showPane, hidePane }) {
   const [notice, setNotice] = useState('')
   const timerRef = useRef(null)
   const aliveRef = useRef(true)
-  const pickBaseline = useRef(null)
-  const autoLoadRef = useRef('')
   const draftInitRef = useRef(false)
 
   useEffect(() => () => {
@@ -514,36 +689,10 @@ function BasaltChip({ ctx, showPane, hidePane }) {
     { value: 'false', label: 'off' }
   ]
 
-  // Hermes model-picker auto-load: a Basalt pick becomes a Load. No window
-  // opens automatically — the web UI is the right-sidebar pane, toggled from
-  // the popup (or the sidebar nav / full-page route).
-  useEffect(() => {
-    const picked = String(pickedModel || '').trim()
-    if (pickBaseline.current === null) { pickBaseline.current = picked; return }
-    if (!picked || picked === pickBaseline.current) return
-    pickBaseline.current = picked
-    const d = status.data || {}
-    const known = new Set([
-      ...((d.models || []).map((m) => String((m && m.id) || '').toLowerCase())),
-      ...(d.served_ids || []).map((x) => String(x).toLowerCase()),
-      String(d.default_model || '').toLowerCase(),
-      String(d.configured_model || '').toLowerCase()
-    ].filter(Boolean))
-    const p = picked.toLowerCase()
-    const isBasalt = [...known].some((id) => id && (p === id || p.endsWith('/' + id) || p.includes(id)))
-    if (!isBasalt) {
-      autoLoadRef.current = ''
-      return
-    }
-    if (d.autostart === false) return
-    const resident = (d.loaded || []).map((s) => String(s).toLowerCase())
-    if (resident.some((s) => s && (s === p || p.endsWith('/' + s) || s.includes(p)))) return
-    if ((d.busy && d.busy.loading) || busyLoad) return
-    if (autoLoadRef.current === p) return
-    autoLoadRef.current = p
-    load(picked)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pickedModel])
+  // No auto-load on model pick: opening a new session/chat re-sets the host's
+  // selected model, so a pick-driven load fires even when the model is already
+  // the main one. Loads happen only from explicit UI actions (chip menu rows,
+  // pane buttons) and the Python pre_api_request hook on the first real call.
 
   const progressNote = loadInFlight
     ? (phase === 'loading' ? `Loading ${shortModel(serverBusy.target || wantModel)}…`
@@ -554,16 +703,13 @@ function BasaltChip({ ctx, showPane, hidePane }) {
       : 'Starting Basalt…')
     : null
 
-  // Status-bar tint: faint green when a model is loaded, yellow while
-  // loading/restarting, purple when the server is up but idle (unloaded),
-  // no tint when the server is off.
+  // Status-bar tint: dim light orange when a model is loaded, yellow while
+  // loading/restarting, no tint otherwise (idle or server off).
   const chipTint = loadInFlight || busy || configBusy
     ? { backgroundColor: 'rgba(234,179,8,0.08)', boxShadow: 'inset 0 0 0 1px rgba(234,179,8,0.35)' }
     : resident
-      ? { backgroundColor: 'rgba(34,197,94,0.07)', boxShadow: 'inset 0 0 0 1px rgba(34,197,94,0.32)' }
-      : up
-        ? { backgroundColor: 'rgba(168,85,247,0.07)', boxShadow: 'inset 0 0 0 1px rgba(168,85,247,0.32)' }
-        : null
+      ? { backgroundColor: 'rgba(251,146,60,0.08)', boxShadow: 'inset 0 0 0 1px rgba(251,146,60,0.55)' }
+      : null
 
   return jsx(DropdownMenu, {
     // Opening the menu reseeds the draft from the committed values, so
@@ -648,7 +794,7 @@ function BasaltChip({ ctx, showPane, hidePane }) {
           }),
           jsx('div', {
             key: 'apply-row',
-            style: { padding: '6px 8px', borderTop: '1px solid rgba(127,127,127,0.18)', marginTop: 6 },
+            style: { borderTop: '1px solid rgba(127,127,127,0.18)', marginTop: 6 },
             onPointerDown: (e) => { e.stopPropagation() },
             children: jsx('button', {
               type: 'button',
@@ -656,10 +802,10 @@ function BasaltChip({ ctx, showPane, hidePane }) {
               onClick: (e) => { e.stopPropagation(); e.preventDefault(); applyAll() },
               style: {
                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, width: '100%',
-                padding: '5px 10px', borderRadius: 6, fontSize: 13, fontWeight: 600,
+                padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 600,
                 cursor: pendingCount ? 'pointer' : 'default', font: 'inherit', color: 'inherit',
-                border: pendingCount ? '1px solid rgba(34,197,94,0.45)' : '1px solid rgba(127,127,127,0.3)',
-                background: pendingCount ? 'rgba(34,197,94,0.12)' : 'rgba(127,127,127,0.06)',
+                border: pendingCount ? '1px solid rgba(251,146,60,0.5)' : '1px solid rgba(127,127,127,0.3)',
+                background: pendingCount ? 'rgba(251,146,60,0.14)' : 'rgba(127,127,127,0.06)',
                 opacity: applyBusy || loadInFlight || busy || configBusy ? 0.6 : 1
               },
               children: applyBusy ? 'Applying…'
@@ -720,7 +866,7 @@ function BasaltChip({ ctx, showPane, hidePane }) {
           !notice && serverBusy.phase === 'error' && serverBusy.error ? jsx('div', { className: NOTE, children: serverBusy.error }) : null,
           jsx('div', {
             key: 'updates-row',
-            style: { padding: '6px 8px', borderTop: '1px solid rgba(127,127,127,0.18)', marginTop: 6 },
+            style: { borderTop: '1px solid rgba(127,127,127,0.18)', marginTop: 6 },
             onPointerDown: (e) => { e.stopPropagation() },
             children: [
               jsx('button', {
@@ -729,10 +875,10 @@ function BasaltChip({ ctx, showPane, hidePane }) {
                 onClick: (e) => { e.stopPropagation(); e.preventDefault(); checkUpdates() },
                 style: {
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, width: '100%',
-                  padding: '5px 10px', borderRadius: 6, fontSize: 13, fontWeight: 600,
+                  padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 600,
                   cursor: updateBusy ? 'default' : 'pointer', font: 'inherit', color: 'inherit',
-                  border: '1px solid rgba(127,127,127,0.3)',
-                  background: 'rgba(127,127,127,0.06)',
+                  border: '1px solid rgba(251,146,60,0.45)',
+                  background: 'rgba(251,146,60,0.10)',
                   opacity: updateBusy ? 0.6 : 1
                 },
                 children: updateBusy ? 'Checking…' : 'Check for updates'
@@ -742,17 +888,17 @@ function BasaltChip({ ctx, showPane, hidePane }) {
           }),
           jsx('div', {
             key: 'webui-row',
-            style: { padding: '6px 8px', borderTop: '1px solid rgba(127,127,127,0.18)', marginTop: 6 },
+            style: { borderTop: '1px solid rgba(127,127,127,0.18)', marginTop: 6 },
             onPointerDown: (e) => { e.stopPropagation() },
             children: jsx('button', {
               type: 'button',
               onClick: (e) => { e.stopPropagation(); e.preventDefault(); togglePane() },
               style: {
                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, width: '100%',
-                padding: '5px 10px', borderRadius: 6, fontSize: 13, fontWeight: 600,
+                padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 600,
                 cursor: 'pointer', font: 'inherit', color: 'inherit',
-                border: '1px solid rgba(127,127,127,0.3)',
-                background: 'rgba(127,127,127,0.06)'
+                border: '1px solid rgba(251,146,60,0.45)',
+                background: 'rgba(251,146,60,0.10)'
               },
               children: paneOpen ? 'Hide Basalt web UI' : 'Show Basalt web UI'
             })
@@ -779,7 +925,7 @@ const CHIP_CSS = `
 // Close, and the hidden state persists across launches. Mounted through a
 // disposer the chip can call (see register): hide unmounts the contribution,
 // show re-registers and asks the host to reveal it.
-function paneContribution(ctx) {
+function paneContribution(ctx, onPopHide, onPopShow) {
   return {
     id: 'basalt-right',
     area: PANES_AREA,
@@ -789,10 +935,35 @@ function paneContribution(ctx) {
       width: '360px',
       minWidth: '300px',
       collapsible: true,
-      hideOnly: true
+      hideOnly: true,
+      // Dock into the right-sidebar group alongside portal-overview (the same
+      // mechanism the host's own panes use, e.g. the bots pane docking to
+      // sessions). A group holding portal-overview + this pane renders as a
+      // side-panel zone: the host draws its 48px tabstrip header with the
+      // "Open in this panel" (+) and "More panel actions" (…) tools, exactly
+      // like Basalt's pane. Without a dock, a lone pane lands in its own
+      // zone, which gets only a Minimize button.
+      dock: { pane: 'portal-overview', pos: 'center', enforce: true }
     },
-    render: () => jsx(BasaltFrame, { ctx })
+    render: () => jsx(BasaltFrame, { ctx, onPopHide, onPopShow })
   }
+}
+
+// Single-tab right zones only draw the host tabstrip when the zone holds
+// 2+ shown panes (Basalt's zone does; a lone Strata/Unsloth pane does not),
+// so a single engine pane starts under the min/max/close cluster with no
+// header. The host's tabStripDefault setting ('auto'|'always'|'never',
+// localStorage-backed persistent atom) decides; 'always' gives every
+// single-tab zone the same 48px header Basalt's content sits below. Set it
+// once at register; the atom re-reads on a storage event, so it applies
+// without a reload.
+function ensureTabStripDefault() {
+  try {
+    if (localStorage.getItem('hermes.desktop.tabStripDefault') !== 'always') {
+      localStorage.setItem('hermes.desktop.tabStripDefault', 'always')
+      window.dispatchEvent(new StorageEvent('storage', { key: 'hermes.desktop.tabStripDefault', newValue: 'always' }))
+    }
+  } catch { /* localStorage unavailable — the pane keeps its own bar */ }
 }
 
 export default {
@@ -800,6 +971,7 @@ export default {
   name: 'Basalt',
   defaultEnabled: true,
   register(ctx) {
+    ensureTabStripDefault()
     const style = document.createElement('style')
     style.textContent = CHIP_CSS
     document.head.append(style)
@@ -816,7 +988,7 @@ export default {
     let paneOff = null
     const mountPane = () => {
       if (paneOff) return
-      const off = ctx.register(paneContribution(ctx))
+      const off = ctx.register(paneContribution(ctx, hideForPop, showFromPop))
       paneOff = typeof off === 'function' ? off : null
       PANE_MOUNTED.set(true)
     }
@@ -831,6 +1003,7 @@ export default {
         /* the host already took the contribution down */
       }
     }
+
     const showPane = () => {
       ctx.storage.set(PANE_HIDDEN_KEY, false)
       mountPane()
@@ -846,6 +1019,24 @@ export default {
       unmountPane()
       ctx.storage.set(PANE_HIDDEN_KEY, true)
     }
+    // Pop-out pair: hide the sidebar without unmounting the frame (the
+    // closed-poll in BasaltFrame needs the webview alive), and bring it
+    // back when the popup closes. showFromPop also re-mounts, in case the
+    // visibility hide did unmount the contribution.
+    const hideForPop = () => {
+      try {
+        if (PANE_VISIBLE && typeof PANE_VISIBLE.set === 'function') { PANE_VISIBLE.set(false); return }
+      } catch { /* fall through to the unmount hide */ }
+      hidePane()
+    }
+    const showFromPop = () => {
+      ctx.storage.set(PANE_HIDDEN_KEY, false)
+      try {
+        if (PANE_VISIBLE && typeof PANE_VISIBLE.set === 'function') { PANE_VISIBLE.set(true) }
+      } catch { /* revealPane below still restores it */ }
+      mountPane()
+      if (typeof host.revealPane === 'function') { host.revealPane(PANE_ID) }
+    }
 
     if (ctx.storage.get(PANE_HIDDEN_KEY, false) === true) {
       // Hidden with the chip last time — stay closed until the chip opens
@@ -857,7 +1048,7 @@ export default {
     }
 
     ctx.register({ id: 'basalt-chip', area: 'statusBar.right', order: 34, render: () => jsx(BasaltChip, { ctx, showPane, hidePane }) })
-    ctx.register({ id: 'basalt-frame', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(BasaltFrame, { ctx }) })
-    ctx.register({ id: 'basalt-nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: 'Basalt', codicon: 'server-process' } })
+    // Pop-out is a detached OS window off the right pane's "Pop out"
+    // button (see BasaltFrame) — no full-page route, no left rail row.
   }
 }
