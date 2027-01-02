@@ -365,25 +365,24 @@ def _do_restart(model: str = "", was_loaded: bool = False):
 # ── background workers (Basalt loads/unloads take seconds-to-minutes) ──
 
 def _alias_for(model: str) -> str:
-    """Engine /v1/load and /v1/unload take the config alias ("glimmer"), not
-    the .basalt file stem the disk scan reports as the model id. Passing the
-    stem answers 404 "model not found" forever. Map the stem to the alias
-    via basalt_config.json; pass anything else through unchanged."""
+    """Map a requested model id/stem to its configured Basalt alias."""
     try:
         cfg, _p = _read_engine_config()
-        entry = _model_entry(cfg)
     except Exception:  # noqa: BLE001
         return model
-    if not isinstance(entry, dict):
+    models = cfg.get("models") if isinstance(cfg, dict) else None
+    if not isinstance(models, list):
         return model
-    alias = str(entry.get("alias") or "").strip()
-    if not alias:
-        return model
-    stem = Path(str(entry.get("model") or "")).stem
-    if stem and str(model or "").strip().lower() == stem.lower():
-        return alias
+    want = str(model or "").strip().lower()
+    want_stem = Path(want).stem
+    for entry in models:
+        if not isinstance(entry, dict):
+            continue
+        alias = str(entry.get("alias") or "").strip()
+        stem = Path(str(entry.get("model") or "")).stem
+        if alias and (want == alias.lower() or want == (stem.lower() if stem else "") or (want_stem and want_stem == stem.lower())):
+            return alias
     return model
-
 
 def _do_load(model: str):
     model = _alias_for(model)
@@ -399,6 +398,7 @@ def _do_load(model: str):
         _set_busy(phase="loading")
         deadline = time.time() + 300
         last_load = 0.0
+        failures = 0
         while time.time() < deadline:
             # Health first: if the target is already resident (selected from
             # another session), don't issue a redundant /v1/load that could
@@ -419,7 +419,19 @@ def _do_load(model: str):
                 continue
             if time.time() - last_load >= 10:
                 try:
-                    c.load_model(_BASE, model)
+                    st, payload = c.load_model(_BASE, model)
+                    if st >= 400:
+                        failures += 1
+                        err = ""
+                        if isinstance(payload, dict):
+                            e = payload.get("error")
+                            err = str(e.get("message") if isinstance(e, dict) else e or "")
+                        if failures >= 2:
+                            raise RuntimeError(err or f"load failed (HTTP {st})")
+                    else:
+                        failures = 0
+                except RuntimeError:
+                    raise
                 except Exception:  # noqa: BLE001
                     pass  # server auto-loads its configured pack; /v1/load is best-effort
                 last_load = time.time()

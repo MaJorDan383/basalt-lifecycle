@@ -7,6 +7,7 @@ never raises at import or during a turn.
 from __future__ import annotations
 
 import importlib.util
+import json
 import logging
 import sys
 import threading
@@ -69,6 +70,30 @@ _LOAD_IN_FLIGHT_LOCK = threading.Lock()
 _LOAD_IN_FLIGHT = False
 
 
+def _resolve_alias(launcher, model: str) -> str:
+    """Map a requested model id/stem to its configured Basalt alias."""
+    want = str(model or "").strip().lower()
+    if not want:
+        return ""
+    want_stem = Path(want).stem
+    try:
+        d, _exe = launcher.find_engine()
+        cfg_path = Path(d) / "basalt_config.json" if d else None
+        if not cfg_path or not cfg_path.is_file():
+            return ""
+        models = json.loads(cfg_path.read_text(encoding="utf-8")).get("models") or []
+    except Exception:  # noqa: BLE001
+        return ""
+    for entry in models:
+        if not isinstance(entry, dict):
+            continue
+        alias = str(entry.get("alias") or "").strip()
+        stem = Path(str(entry.get("model") or "")).stem
+        if alias and (want == alias.lower() or want == (stem.lower() if stem else "") or (want_stem and want_stem == stem.lower())):
+            return alias
+    return ""
+
+
 def _load_model_bg(client, base: str, model: str) -> None:
     """Load `model` on a daemon thread, one load at a time. A prompt must
     never wait for a 16 GiB pack to map, and concurrent prompts must not
@@ -85,6 +110,7 @@ def _load_model_bg(client, base: str, model: str) -> None:
         try:
             deadline = time.time() + 300
             last_try = 0.0
+            failures = 0
             while time.time() < deadline:
                 # Health first: if the model became resident in the race
                 # window (server auto-load / another loader), don't issue
@@ -102,7 +128,17 @@ def _load_model_bg(client, base: str, model: str) -> None:
                         break
                 if time.time() - last_try >= 10:
                     try:
-                        client.load_model(base, model)
+                        st, payload = client.load_model(base, model)
+                        if st >= 400:
+                            failures += 1
+                            err = ""
+                            if isinstance(payload, dict):
+                                err = str((payload.get("error") or {}).get("message") or payload.get("error") or "")
+                            if failures >= 2:
+                                logger.warning("basalt-lifecycle: load %s failed: %s", model, err or st)
+                                break
+                        else:
+                            failures = 0
                     except Exception:  # noqa: BLE001
                         pass
                     last_try = time.time()
@@ -139,11 +175,14 @@ def _ensure_running(base_url: str, model: str = "") -> None:
         except Exception:  # noqa: BLE001
             h = {}
         if h and not h.get("loaded") and not h.get("loading"):
-            # The engine answers /v1/load by config alias, and /health still
-            # reports that alias while unloaded — prefer it over the request
-            # model id (a .basalt file stem answers 404 forever).
-            target = (str(h.get("model") or "").strip()
-                      or str(model or "").strip() or "glimmer")
+            # Resolve the REQUESTED model to its config alias first: /health
+            # reports the first configured model even while unloaded, so using
+            # it first would wake glimmer when the user asked for Qwen (two
+            # models loading at once). Fall back to health's alias only when
+            # no requested model maps to a configured entry.
+            target = (_resolve_alias(launcher, model)
+                      or str(model or "").strip()
+                      or str(h.get("model") or "").strip() or "glimmer")
             _load_model_bg(client, base, target)
     except Exception:  # noqa: BLE001
         logger.debug("basalt-lifecycle: ensure-running failed", exc_info=True)
